@@ -2,7 +2,7 @@
 #
 # Run the HolSmt functional selftest, sharded across N fresh processes.
 #
-# Zero-config: `tools/run_selftest.sh` with no arguments builds
+# With HOLSMT_ROOT set to the HOL checkout, the runner builds
 # whatever is missing, auto-detects z3/cvc5, sizes concurrency to the host,
 # and runs the whole suite.  Every knob has an env var and a flag override.
 #
@@ -83,10 +83,15 @@ fi
 
 hol="$repo_root/bin/hol"
 holmake="$repo_root/bin/Holmake"
-holstate="$holsmt_dir/smtheap"
+selftest_dir="$holsmt_dir/tests"
+holstate="$holsmt_dir/smtreplayheap"
 
 if [ ! -x "$hol" ]; then
   printf 'hol executable not found: %s (build HOL first)\n' "$hol" >&2; exit 2
+fi
+
+if [ ! -f "$selftest_dir/selftest.sml" ]; then
+  printf 'HolSmt selftest source not found: %s/selftest.sml\n' "$selftest_dir" >&2; exit 2
 fi
 
 # --- resolve solver executables (non-fatal if absent) ----------------------
@@ -145,8 +150,9 @@ if [ "$do_build" = 1 ]; then
   if [ ! -x "$holmake" ]; then
     printf 'Holmake not found: %s (build HOL first)\n' "$holmake" >&2; exit 2
   fi
-  printf 'Building smtheap + selftest (incremental)...\n'
-  if ! ( cd "$holsmt_dir" && "$holmake" smtheap selftest.exe ); then
+  printf 'Building smtreplayheap + tests/selftest.exe (incremental)...\n'
+  if ! ( cd "$holsmt_dir" && "$holmake" smtreplayheap ) ||
+     ! ( cd "$selftest_dir" && "$holmake" selftest.exe ); then
     printf 'build failed\n' >&2; exit 2
   fi
 elif [ ! -e "$holstate" ]; then
@@ -189,7 +195,7 @@ printf 'Selftest: %d shards, %d concurrent, --maxheap %s MB, RSS budget '\
 run_shard() {
   local k=$1
   (
-    cd "$holsmt_dir" || exit 99
+    cd "$selftest_dir" || exit 99
     timeout "$timeout_seconds" \
       env HOL4_SELFTEST_SHARD="$k/$shards" \
           HOL4_SELFTEST_KEEP_GOING="$keep_going" \
@@ -214,13 +220,17 @@ wait
 fail=0
 for ((k = 0; k < shards; k++)); do
   rc=$(cat "$out_dir/shard-$k.status" 2>/dev/null || echo "??")
-  if [ "$rc" = 0 ] && grep -q "all tests successful" "$out_dir/shard-$k.stdout"; then
+  if [ "$rc" = 0 ] &&
+     grep -Fxq "Testing HolSmtLib" "$out_dir/shard-$k.stdout" &&
+     grep -q "all tests successful" "$out_dir/shard-$k.stdout"; then
     printf 'shard %d/%d: PASS\n' "$k" "$shards"
   else
     fail=1
     case "$rc" in
       124) printf 'shard %d/%d: FAIL (timeout after %ss)\n' \
              "$k" "$shards" "$timeout_seconds" ;;
+      0)   printf 'shard %d/%d: FAIL (missing HolSmt selftest success markers)\n' \
+             "$k" "$shards" ;;
       ??)  printf 'shard %d/%d: FAIL (no status; never completed)\n' \
              "$k" "$shards" ;;
       *)   printf 'shard %d/%d: FAIL (rc=%s)\n' "$k" "$shards" "$rc" ;;

@@ -1,0 +1,70 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+RUNNER = Path(__file__).resolve().parents[1] / "run_selftest.sh"
+
+
+class SelftestRunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.holsmt = self.root / "src/HolSmt"
+        self.tests = self.holsmt / "tests"
+        self.tests.mkdir(parents=True)
+        (self.tests / "selftest.sml").touch()
+        (self.holsmt / "smtreplayheap").touch()
+        (self.holsmt / "smtheap").touch()
+        (self.root / "bin").mkdir()
+        self.executable("Holmake", 'printf "%s: %s\\n" "${PWD}" "$*"')
+        self.env = {
+            **os.environ,
+            "HOLSMT_ROOT": str(self.root),
+            "HOL4_Z3_EXECUTABLE": "",
+            "HOL4_CVC_EXECUTABLE": "",
+            "RUN_SELFTEST_BUILD": "1",
+        }
+
+    def executable(self, name: str, body: str) -> None:
+        path = self.root / "bin" / name
+        path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        path.chmod(0o755)
+
+    def run_selftest(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(RUNNER), "--shards", "2", "--jobs", "1",
+             "--timeout", "30", "--out", str(self.root / "out"), *args],
+            env=self.env, text=True, capture_output=True, check=False,
+        )
+
+    def test_build_and_run_split_suite(self) -> None:
+        self.executable(
+            "hol",
+            'test "$PWD" = "$HOLSMT_ROOT/src/HolSmt/tests"\n'
+            'test "$*" = "--gcthreads=1 --maxheap 2800 run '
+            '--holstate=$HOLSMT_ROOT/src/HolSmt/smtreplayheap selftest"\n'
+            'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
+            '"$HOL4_SELFTEST_SHARD"',
+        )
+        result = self.run_selftest("--maxheap", "2800")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"{self.holsmt}: smtreplayheap", result.stdout)
+        self.assertIn(f"{self.tests}: selftest.exe", result.stdout)
+        for shard in range(2):
+            output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
+            self.assertIn(f"\n{shard}/2\n", output)
+
+    def test_other_suite_cannot_pass(self) -> None:
+        self.executable(
+            "hol", 'printf "Testing a different suite\\nall tests successful\\n"'
+        )
+        result = self.run_selftest("--no-build")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -406,6 +406,7 @@ EOF
 
 printf 'Building HolSmt verification targets...\n'
 bin/Holmake --no-project -C src/HolSmt >/dev/null
+bin/Holmake --no-project -C src/HolSmt/tests selftest.exe >/dev/null
 
 for version in "${versions[@]}"; do
   printf '\n==> Verifying Z3 %s\n' "$version"

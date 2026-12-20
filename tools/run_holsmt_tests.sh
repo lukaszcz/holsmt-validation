@@ -255,11 +255,13 @@ printf 'Using %s\n' "$z3_version_output"
 
 if "$clean_first"; then
   run "Clean HolSmt generated targets" \
-    bin/Holmake -C src/HolSmt cleanAll
+    bin/Holmake -C src/HolSmt/tests cleanAll
 fi
 
 run "Build HolSmt test binaries and conformance drivers" \
   bin/Holmake -C src/HolSmt
+run "Build HolSmt selftest" \
+  bin/Holmake -C src/HolSmt/tests selftest.exe
 
 run "Build real SOS/CSDP selftest" \
   bin/Holmake -C src/real selftest_sos.exe
@@ -268,7 +270,7 @@ run "Build real SOS/CSDP selftest" \
 # A single unsharded run reaches >200 GB RSS and is OOM-killed on a
 # memory-capped runner (masquerading as a skipped/failed verification), so
 # the whole-suite ./selftest.exe is never run here.  --no-build: the build
-# step above already produced smtheap + selftest.exe.
+# steps above already produced smtreplayheap + tests/selftest.exe.
 run "Run HolSmt SML selftest (sharded)" \
   "$script_dir/run_selftest.sh" --no-build
 
@@ -284,6 +286,7 @@ run "Run HolSmt Python tool unit tests" \
     tools.tests.test_generate_smtlib_coverage \
     tools.tests.test_record_z3_proof_corpus \
     tools.tests.test_run_conformance_suite \
+    tools.tests.test_run_selftest \
     tools.tests.test_z3_version_contract
 
 coverage_json="$script_dir/coverage/smtlib_coverage.json"

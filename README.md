@@ -38,6 +38,11 @@ and the `src/HolSmt/smtreplayheap` heap. Build them with
 `Holmake -C "$HOLSMT_ROOT/src/HolSmt" smtreplayheap typecheck_driver.uo z3_tac_driver.uo`.
 The heap preloads solver-neutral parsing and checked replay libraries;
 solver executable selection and version detection still happen at run time.
+
+The sharded functional selftest, `tools/run_selftest.sh`, expects the native
+HolSmt suite in `src/HolSmt/tests` and uses `src/HolSmt/smtreplayheap`.
+It builds the heap and test target incrementally, unless `--no-build` is given.
+
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.
 Native conformance defaults to the newest installed release in the pinned Z3
