@@ -255,6 +255,8 @@ printf 'Using %s\n' "$z3_version_output"
 
 if "$clean_first"; then
   run "Clean HolSmt generated targets" \
+    bin/Holmake -C src/HolSmt cleanAll
+  run "Clean HolSmt selftest generated targets" \
     bin/Holmake -C src/HolSmt/tests cleanAll
 fi
 

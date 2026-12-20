@@ -38,25 +38,43 @@ class SelftestRunnerTests(unittest.TestCase):
         return subprocess.run(
             [str(RUNNER), "--shards", "2", "--jobs", "1",
              "--timeout", "30", "--out", str(self.root / "out"), *args],
-            env=self.env, text=True, capture_output=True, check=False,
+            cwd=self.holsmt, env=self.env, text=True, capture_output=True,
+            check=False,
         )
 
     def test_build_and_run_split_suite(self) -> None:
+        for variable, name in (
+            ("HOL4_Z3_EXECUTABLE", "z3"),
+            ("HOL4_CVC_EXECUTABLE", "cvc5"),
+            ("HOL4_CSDP_EXECUTABLE", "csdp"),
+            ("HOL4_YICES_EXECUTABLE", "yices"),
+        ):
+            self.executable(name, ":")
+            self.env[variable] = f"../../bin/{name}"
         self.executable(
             "hol",
             'test "$PWD" = "$HOLSMT_ROOT/src/HolSmt/tests"\n'
             'test "$*" = "--gcthreads=1 --maxheap 2800 run '
             '--holstate=$HOLSMT_ROOT/src/HolSmt/smtreplayheap selftest"\n'
+            'for solver in "$HOL4_Z3_EXECUTABLE" "$HOL4_CVC_EXECUTABLE" '
+            '"$HOL4_CSDP_EXECUTABLE" "$HOL4_YICES_EXECUTABLE"; do\n'
+            '  test -x "$solver"\n'
+            'done\n'
             'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
             '"$HOL4_SELFTEST_SHARD"',
         )
-        result = self.run_selftest("--maxheap", "2800")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"{self.holsmt}: smtreplayheap", result.stdout)
-        self.assertIn(f"{self.tests}: selftest.exe", result.stdout)
-        for shard in range(2):
-            output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
-            self.assertIn(f"\n{shard}/2\n", output)
+        for out in (self.root / "out", Path("relative-out")):
+            with self.subTest(out=out):
+                result = self.run_selftest(
+                    "--maxheap", "2800", "--out", str(out)
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"{self.holsmt}: smtreplayheap", result.stdout)
+                self.assertIn(f"{self.tests}: selftest.exe", result.stdout)
+                out_dir = self.holsmt / out
+                for shard in range(2):
+                    output = (out_dir / f"shard-{shard}.stdout").read_text()
+                    self.assertIn(f"\n{shard}/2\n", output)
 
     def test_other_suite_cannot_pass(self) -> None:
         self.executable(

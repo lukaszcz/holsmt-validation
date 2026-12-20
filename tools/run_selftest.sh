@@ -102,6 +102,7 @@ fi
 resolve_solver() {
   local preset=$1; shift
   if [ -n "$preset" ] && [ -x "$preset" ]; then
+    [[ "$preset" = /* ]] || preset="$PWD/$preset"
     printf '%s\n' "$preset"; return 0
   fi
   local -a dirs=("$HOME/.local/bin") path_dirs=()
@@ -111,6 +112,7 @@ resolve_solver() {
   for pat in "$@"; do
     for d in "${dirs[@]}"; do
       [ -d "$d" ] || continue
+      [[ "$d" = /* ]] || d="$PWD/$d"
       for cand in "$d"/$pat; do
         [ -f "$cand" ] && [ -x "$cand" ] && { printf '%s\n' "$cand"; return 0; }
       done
@@ -143,6 +145,14 @@ if [ -n "$cvc" ]; then
 else
   printf 'cvc5: not found (cvc5 columns will be skipped)\n'
 fi
+
+# Preserve caller-relative paths for solvers configured directly by HOL.
+for solver_var in HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+  case "${!solver_var-}" in
+    /*) ;;
+    */*) export "$solver_var=$PWD/${!solver_var}" ;;
+  esac
+done
 
 # --- build what is missing (incremental; fast when up to date) -------------
 
@@ -184,7 +194,8 @@ if [ "$jobs" -gt "$by_watchdog" ]; then
   jobs=$by_watchdog
 fi
 
-mkdir -p "$out_dir"
+mkdir -p -- "$out_dir" || exit 2
+out_dir=$(CDPATH= cd -- "$out_dir" && pwd) || exit 2
 rm -f "$out_dir"/shard-*.stdout "$out_dir"/shard-*.status
 
 printf 'Selftest: %d shards, %d concurrent, --maxheap %s MB, RSS budget '\
