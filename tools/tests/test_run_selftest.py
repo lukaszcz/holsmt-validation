@@ -76,6 +76,28 @@ class SelftestRunnerTests(unittest.TestCase):
                     output = (out_dir / f"shard-{shard}.stdout").read_text()
                     self.assertIn(f"\n{shard}/2\n", output)
 
+    def test_output_uses_physical_parent(self) -> None:
+        alias = self.root / "alias" / "HolSmt"
+        alias.parent.mkdir()
+        alias.symlink_to(self.holsmt, target_is_directory=True)
+        self.env["PWD"] = str(alias)
+        logical_out = alias.parent / "reports"
+        logical_out.mkdir()
+        previous_log = logical_out / "shard-0.stdout"
+        previous_log.write_text("previous run")
+        self.executable(
+            "hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"'
+        )
+
+        result = self.run_selftest("--no-build", "--out", "../reports")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        physical_out = self.holsmt.parent / "reports"
+        for shard in range(2):
+            self.assertEqual(
+                (physical_out / f"shard-{shard}.status").read_text().strip(), "0"
+            )
+        self.assertEqual(previous_log.read_text(), "previous run")
+
     def test_other_suite_cannot_pass(self) -> None:
         self.executable(
             "hol", 'printf "Testing a different suite\\nall tests successful\\n"'
