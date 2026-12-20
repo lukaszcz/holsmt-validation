@@ -200,8 +200,9 @@ if [ "$jobs" -gt "$by_watchdog" ]; then
 fi
 
 mkdir -p -- "$out_dir" || exit 2
+[[ "$out_dir" = /* ]] || out_dir="./$out_dir"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd -P) || exit 2
-rm -f "$out_dir"/shard-*.stdout "$out_dir"/shard-*.status
+rm -f "$out_dir"/shard-*.stdout "$out_dir"/shard-*.status || exit 2
 
 printf 'Selftest: %d shards, %d concurrent, --maxheap %s MB, RSS budget '\
 '%s MB, timeout %ss%s\n' \

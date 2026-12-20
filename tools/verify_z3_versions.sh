@@ -111,8 +111,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-cd "$repo_root"
+caller_dir=$PWD
 anchor_solver_path
+for solver_var in HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+  prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
+done
+cd "$repo_root"
 
 need_cmd curl
 need_cmd jq
@@ -134,6 +138,7 @@ local_z3_for_version() {
     entry_version=${entry%%:*}
     entry_path=${entry#*:}
     if [ "$entry_version" = "$version" ]; then
+      [[ "$entry_path" = /* ]] || entry_path="$caller_dir/$entry_path"
       printf '%s\n' "$entry_path"
       return 0
     fi

@@ -42,6 +42,9 @@ solver executable selection and version detection still happen at run time.
 The sharded functional selftest, `tools/run_selftest.sh`, expects the native
 HolSmt suite in `src/HolSmt/tests` and uses `src/HolSmt/smtreplayheap`.
 It builds the heap and test target incrementally, unless `--no-build` is given.
+Solver paths are resolved relative to the caller. If a solver filename needs a
+temporary launcher, the runner uses `TMPDIR` (default `/tmp`), which must permit
+execution.
 
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.

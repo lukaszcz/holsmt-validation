@@ -146,17 +146,16 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-cd "$repo_root"
+[ -x "$repo_root/bin/Holmake" ] || die "bin/Holmake is missing or not executable; build HOL first"
+[ -x "$repo_root/bin/hol" ] || die "bin/hol is missing or not executable; build HOL first"
+
 anchor_solver_path
-
-[ -x bin/Holmake ] || die "bin/Holmake is missing or not executable; build HOL first"
-[ -x bin/hol ] || die "bin/hol is missing or not executable; build HOL first"
-
 export HOL4_Z3_EXECUTABLE="${HOL4_Z3_EXECUTABLE:-z3}"
 z3_path=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
 for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
   prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
 done
+cd "$repo_root"
 
 z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1 || true)
 z3_version=$(z3_version_number "$z3_version_output" || true)

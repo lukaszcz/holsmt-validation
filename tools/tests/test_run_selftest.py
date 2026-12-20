@@ -47,6 +47,10 @@ class SelftestRunnerTests(unittest.TestCase):
         )
 
     def test_build_and_run_split_suite(self) -> None:
+        launcher_root = self.root / "launcher tmp"
+        launcher_root.mkdir()
+        self.env["TMPDIR"] = str(launcher_root)
+        self.env.pop("OLDPWD", None)
         for variable, name in (
             ("HOL4_Z3_EXECUTABLE", "z3"),
             ("HOL4_CVC_EXECUTABLE", "cvc5"),
@@ -62,13 +66,15 @@ class SelftestRunnerTests(unittest.TestCase):
             '--holstate=$HOLSMT_ROOT/src/HolSmt/smtreplayheap selftest"\n'
             'for solver in "$HOL4_Z3_EXECUTABLE" "$HOL4_CVC_EXECUTABLE" '
             '"$HOL4_CSDP_EXECUTABLE" "$HOL4_YICES_EXECUTABLE"; do\n'
-            '  test -x "$solver"\n'
+            '  executable=$(command -v "$solver")\n'
+            '  test -x "$executable"\n'
+            '  printf "using %s\\n" "$executable"\n'
             '  $solver\n'
             'done\n'
             'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
             '"$HOL4_SELFTEST_SHARD"',
         )
-        for out in (self.root / "out", Path("relative-out")):
+        for out in (self.root / "out", Path("relative-out"), Path("-")):
             with self.subTest(out=out):
                 result = self.run_selftest(
                     "--maxheap", "2800", "--out", str(out)
@@ -80,6 +86,8 @@ class SelftestRunnerTests(unittest.TestCase):
                 for shard in range(2):
                     output = (out_dir / f"shard-{shard}.stdout").read_text()
                     self.assertIn(f"\n{shard}/2\n", output)
+                    self.assertIn(str(launcher_root), output)
+                self.assertEqual(list(launcher_root.iterdir()), [])
 
     def test_bare_solver_names_use_caller_path(self) -> None:
         self.env["HOME"] = str(self.root)
@@ -136,33 +144,36 @@ class SelftestRunnerTests(unittest.TestCase):
         sos.write_text("#!/bin/sh\nexit 0\n")
         sos.chmod(0o755)
         self.executable("python3", ":")
-        self.executable("z3-probe", 'printf "Z3 version 4.15.3 - 64 bit\\n"')
-        self.executable("z3", 'printf "Z3 version 4.15.3 - 64 bit\\n"')
+        self.executable("z3-probe", 'printf "Z3 version 4.15.3 - configured\\n"')
+        self.executable("z3", 'printf "Z3 version 4.15.3 - default\\n"')
         self.executable(
             "hol",
             '$HOL4_Z3_EXECUTABLE -version\n'
             'printf "Testing HolSmtLib\\nall tests successful\\n"',
         )
-        solver_bin = self.root / "solver bin"
+        caller = self.root / "caller"
+        caller.mkdir()
+        solver_bin = caller / "solver bin"
         solver_bin.symlink_to(self.root / "bin", target_is_directory=True)
         self.env.update({
             "PATH": "solver bin:" + self.env["PATH"],
             "HOME": str(self.root),
             "SHARDS": "2", "JOBS": "1", "OUT_DIR": str(self.root / "out"),
         })
-        for preset in ("z3-probe", ""):
+        for preset in ("z3-probe", "./solver bin/z3-probe", ""):
             with self.subTest(preset=preset):
                 self.env["HOL4_Z3_EXECUTABLE"] = preset
                 result = subprocess.run(
                     [str(tools / "run_holsmt_tests.sh"), "--no-clean"],
-                    cwd=self.root, env=self.env, text=True, capture_output=True,
+                    cwd=caller, env=self.env, text=True, capture_output=True,
                     check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("ALL SHARDS PASSED (2 shards)", result.stdout)
                 for shard in range(2):
                     output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
-                    self.assertIn("Z3 version 4.15.3", output)
+                    expected = "configured" if preset else "default"
+                    self.assertIn(f"Z3 version 4.15.3 - {expected}", output)
 
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
@@ -192,6 +203,17 @@ class SelftestRunnerTests(unittest.TestCase):
         )
         result = self.run_selftest("--no-build")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_cannot_clear_previous_reports(self) -> None:
+        (self.root / "out/shard-0.stdout").mkdir(parents=True)
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        result = self.run_selftest("--no-build")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse((self.root / "actually-ran").exists())
 
 
 if __name__ == "__main__":
