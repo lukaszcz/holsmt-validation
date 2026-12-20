@@ -146,12 +146,16 @@ else
   printf 'cvc5: not found (cvc5 columns will be skipped)\n'
 fi
 
-# Preserve caller-relative paths for solvers configured directly by HOL.
+# Resolve configured solver executables before changing directory.
 for solver_var in HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
-  case "${!solver_var-}" in
-    /*) ;;
-    */*) export "$solver_var=$PWD/${!solver_var}" ;;
+  solver_path=${!solver_var-}
+  case "$solver_path" in
+    ""|/*) continue ;;
+    */*) ;;
+    *) solver_path=$(type -P -- "$solver_path") || continue ;;
   esac
+  [[ "$solver_path" = /* ]] || solver_path="$PWD/$solver_path"
+  export "$solver_var=$solver_path"
 done
 
 # --- build what is missing (incremental; fast when up to date) -------------

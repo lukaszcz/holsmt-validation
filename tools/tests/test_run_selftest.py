@@ -34,11 +34,14 @@ class SelftestRunnerTests(unittest.TestCase):
         path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
         path.chmod(0o755)
 
-    def run_selftest(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_selftest(
+        self, *args: str, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(RUNNER), "--shards", "2", "--jobs", "1",
              "--timeout", "30", "--out", str(self.root / "out"), *args],
-            cwd=self.holsmt, env=self.env, text=True, capture_output=True,
+            cwd=self.holsmt if cwd is None else cwd,
+            env=self.env, text=True, capture_output=True,
             check=False,
         )
 
@@ -76,6 +79,25 @@ class SelftestRunnerTests(unittest.TestCase):
                     output = (out_dir / f"shard-{shard}.stdout").read_text()
                     self.assertIn(f"\n{shard}/2\n", output)
 
+    def test_bare_solver_names_use_caller_path(self) -> None:
+        self.executable("fixture-csdp", 'printf "CSDP configured\\n"')
+        self.executable("fixture-yices", 'printf "Yices configured\\n"')
+        self.env["PATH"] = "../../bin:" + self.env["PATH"]
+        self.env["HOL4_CSDP_EXECUTABLE"] = "fixture-csdp"
+        self.env["HOL4_YICES_EXECUTABLE"] = "fixture-yices"
+        self.executable(
+            "hol",
+            '"$HOL4_CSDP_EXECUTABLE"\n'
+            '"$HOL4_YICES_EXECUTABLE"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        result = self.run_selftest("--no-build")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for shard in range(2):
+            output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
+            self.assertIn("CSDP configured", output)
+            self.assertIn("Yices configured", output)
+
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
         alias.parent.mkdir()
@@ -89,7 +111,7 @@ class SelftestRunnerTests(unittest.TestCase):
             "hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"'
         )
 
-        result = self.run_selftest("--no-build", "--out", "../reports")
+        result = self.run_selftest("--no-build", "--out", "../reports", cwd=alias)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         physical_out = self.holsmt.parent / "reports"
         for shard in range(2):

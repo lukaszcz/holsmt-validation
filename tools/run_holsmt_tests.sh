@@ -393,6 +393,14 @@ else
 fi
 
 if "$include_docker"; then
+  docker_selftest_args=(
+    --rm
+    --mount "type=bind,src=$validation_root,dst=/ML/HOL/validation,readonly"
+    -e HOLSMT_VALIDATION_DIR=/ML/HOL/validation
+    -e HOLSMT_ROOT=/ML/HOL
+    -e OUT_DIR=/tmp/holsmt-selftest-shards
+  )
+
   run "Build no-solver Docker image" \
     docker buildx build \
       --load \
@@ -402,12 +410,12 @@ if "$include_docker"; then
       -f developers/docker-ci/Dockerfile .
 
   run "Run no-solver Docker selftest" \
-    docker run --rm \
+    docker run "${docker_selftest_args[@]}" \
       -e HOL4_Z3_EXECUTABLE= \
       -e HOL4_CVC_EXECUTABLE= \
       -e HOL4_YICES_EXECUTABLE= \
       holsmt-nosolver:ci \
-      sh -lc 'src/HolSmt/selftest.exe'
+      sh -lc '"$HOLSMT_VALIDATION_DIR/tools/run_selftest.sh" --keep-going'
 
   for z3_version in 4.12.4 4.13.0; do
     run "Build Docker image for Z3 $z3_version" \
@@ -420,8 +428,9 @@ if "$include_docker"; then
         -f developers/docker-ci/Dockerfile .
 
     run "Run Docker selftest for Z3 $z3_version" \
-      docker run --rm "holsmt-z3:$z3_version" \
-        sh -lc '"$HOL4_Z3_EXECUTABLE" -version && src/HolSmt/selftest.exe'
+      docker run "${docker_selftest_args[@]}" "holsmt-z3:$z3_version" \
+        sh -lc '"$HOL4_Z3_EXECUTABLE" -version &&
+          "$HOLSMT_VALIDATION_DIR/tools/run_selftest.sh" --keep-going'
   done
 fi
 
