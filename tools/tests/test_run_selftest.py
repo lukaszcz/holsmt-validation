@@ -80,46 +80,35 @@ class SelftestRunnerTests(unittest.TestCase):
                     self.assertIn(f"\n{shard}/2\n", output)
 
     def test_bare_solver_names_use_caller_path(self) -> None:
-        self.executable("fixture-csdp", 'printf "CSDP configured\\n"')
-        self.executable("fixture-yices", 'printf "Yices configured\\n"')
-        self.env["PATH"] = "../../bin:" + self.env["PATH"]
-        self.env["HOL4_CSDP_EXECUTABLE"] = "fixture-csdp"
-        self.env["HOL4_YICES_EXECUTABLE"] = "fixture-yices"
-        self.executable(
-            "hol",
-            '"$HOL4_CSDP_EXECUTABLE"\n'
-            '"$HOL4_YICES_EXECUTABLE"\n'
-            'printf "Testing HolSmtLib\\nall tests successful\\n"',
-        )
-        result = self.run_selftest("--no-build")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for shard in range(2):
-            output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
-            self.assertIn("CSDP configured", output)
-            self.assertIn("Yices configured", output)
-
-    def test_bare_z3_cvc_presets_precede_discovery(self) -> None:
         self.env["HOME"] = str(self.root)
-        self.env["PATH"] = "../../bin:" + self.env["PATH"]
+        solver_bin = self.root / "solver bin"
+        solver_bin.symlink_to(self.root / "bin", target_is_directory=True)
+        original_path = self.env["PATH"]
         (self.holsmt / "z3").mkdir()
-        for variable, name, alternate in (
-            ("HOL4_Z3_EXECUTABLE", "z3", "z3-4.15-fixture"),
-            ("HOL4_CVC_EXECUTABLE", "fixture-cvc5", "cvc5-fixture"),
+        self.executable("z3-4.15-fixture", "exit 1")
+        self.executable("cvc5-fixture", "exit 1")
+        for variable, name in (
+            ("HOL4_Z3_EXECUTABLE", "z3"),
+            ("HOL4_CVC_EXECUTABLE", "fixture-cvc5"),
+            ("HOL4_CSDP_EXECUTABLE", "fixture-csdp"),
+            ("HOL4_YICES_EXECUTABLE", "fixture-yices"),
         ):
-            with self.subTest(variable=variable):
-                self.executable(name, 'printf "configured solver\\n"')
-                self.executable(alternate, "exit 1")
-                self.env[variable] = name
-                self.executable(
-                    "hol",
-                    f'"${variable}"\n'
-                    'printf "Testing HolSmtLib\\nall tests successful\\n"',
-                )
-                result = self.run_selftest("--no-build")
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                for shard in range(2):
-                    output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
-                    self.assertIn("configured solver", output)
+            self.executable(name, 'printf "configured solver\\n"')
+            self.env[variable] = name
+            # Native solvers are invoked through unquoted shell commands.
+            self.executable(
+                "hol",
+                f'cd "$HOLSMT_ROOT"\n${variable}\n'
+                'printf "Testing HolSmtLib\\nall tests successful\\n"',
+            )
+            for directory in ("../../solver bin", str(solver_bin)):
+                with self.subTest(variable=variable, directory=directory):
+                    self.env["PATH"] = f"{directory}:{original_path}"
+                    result = self.run_selftest("--no-build")
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    for shard in range(2):
+                        output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
+                        self.assertIn("configured solver", output)
 
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"

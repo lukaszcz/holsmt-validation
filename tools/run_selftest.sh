@@ -96,23 +96,30 @@ fi
 
 # --- resolve solver executables (non-fatal if absent) ----------------------
 
+# Keep bare solver names usable after directory changes, including when
+# their PATH directory contains spaces (HOL constructs shell commands).
+IFS=: read -r -a path_dirs <<< "${PATH:-}:"
+for i in "${!path_dirs[@]}"; do
+  [[ "${path_dirs[i]}" = /* ]] || path_dirs[i]="$PWD/${path_dirs[i]}"
+done
+export PATH="$(IFS=:; printf '%s' "${path_dirs[*]}")"
+
 # Resolve a solver: honour a preset env value if it is executable, else scan
 # ~/.local/bin then PATH for the given glob patterns (tried in order).
-# Prints the resolved path, or nothing if none found.
+# Prints the executable name or path, or nothing if none found.
 resolve_solver() {
   local preset=$1; shift
+  local executable=$preset
   case "$preset" in
-    ""|*/*) ;;
-    *) preset=$(type -P -- "$preset") || preset="" ;;
+    ""|/*) ;;
+    */*) preset="$PWD/$preset"; executable=$preset ;;
+    *) executable=$(type -P -- "$preset") || executable="" ;;
   esac
-  if [ -f "$preset" ] && [ -x "$preset" ]; then
-    [[ "$preset" = /* ]] || preset="$PWD/$preset"
+  if [ -f "$executable" ] && [ -x "$executable" ]; then
     printf '%s\n' "$preset"; return 0
   fi
-  local -a dirs=("$HOME/.local/bin") path_dirs=()
+  local -a dirs=("$HOME/.local/bin" "${path_dirs[@]}")
   local d pat cand
-  IFS=: read -r -a path_dirs <<< "${PATH:-}"
-  for d in "${path_dirs[@]}"; do [ -n "$d" ] && dirs+=("$d"); done
   for pat in "$@"; do
     for d in "${dirs[@]}"; do
       [ -d "$d" ] || continue
@@ -150,16 +157,12 @@ else
   printf 'cvc5: not found (cvc5 columns will be skipped)\n'
 fi
 
-# Resolve configured solver executables before changing directory.
+# Preserve explicitly configured relative filenames across directory changes.
 for solver_var in HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
-  solver_path=${!solver_var-}
-  case "$solver_path" in
-    ""|/*) continue ;;
-    */*) ;;
-    *) solver_path=$(type -P -- "$solver_path") || continue ;;
+  case "${!solver_var-}" in
+    /*) ;;
+    */*) export "$solver_var=$PWD/${!solver_var}" ;;
   esac
-  [[ "$solver_path" = /* ]] || solver_path="$PWD/$solver_path"
-  export "$solver_var=$solver_path"
 done
 
 # --- build what is missing (incremental; fast when up to date) -------------
