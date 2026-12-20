@@ -98,6 +98,29 @@ class SelftestRunnerTests(unittest.TestCase):
             self.assertIn("CSDP configured", output)
             self.assertIn("Yices configured", output)
 
+    def test_bare_z3_cvc_presets_precede_discovery(self) -> None:
+        self.env["HOME"] = str(self.root)
+        self.env["PATH"] = "../../bin:" + self.env["PATH"]
+        (self.holsmt / "z3").mkdir()
+        for variable, name, alternate in (
+            ("HOL4_Z3_EXECUTABLE", "z3", "z3-4.15-fixture"),
+            ("HOL4_CVC_EXECUTABLE", "fixture-cvc5", "cvc5-fixture"),
+        ):
+            with self.subTest(variable=variable):
+                self.executable(name, 'printf "configured solver\\n"')
+                self.executable(alternate, "exit 1")
+                self.env[variable] = name
+                self.executable(
+                    "hol",
+                    f'"${variable}"\n'
+                    'printf "Testing HolSmtLib\\nall tests successful\\n"',
+                )
+                result = self.run_selftest("--no-build")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for shard in range(2):
+                    output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
+                    self.assertIn("configured solver", output)
+
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
         alias.parent.mkdir()

@@ -101,7 +101,11 @@ fi
 # Prints the resolved path, or nothing if none found.
 resolve_solver() {
   local preset=$1; shift
-  if [ -n "$preset" ] && [ -x "$preset" ]; then
+  case "$preset" in
+    ""|*/*) ;;
+    *) preset=$(type -P -- "$preset") || preset="" ;;
+  esac
+  if [ -f "$preset" ] && [ -x "$preset" ]; then
     [[ "$preset" = /* ]] || preset="$PWD/$preset"
     printf '%s\n' "$preset"; return 0
   fi
