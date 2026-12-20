@@ -156,6 +156,7 @@ class SelftestRunnerTests(unittest.TestCase):
         solver_bin = caller / "solver bin"
         solver_bin.symlink_to(self.root / "bin", target_is_directory=True)
         self.env.update({
+            "HOLSMT_ROOT": "..",
             "PATH": "solver bin:" + self.env["PATH"],
             "HOME": str(self.root),
             "SHARDS": "2", "JOBS": "1", "OUT_DIR": str(self.root / "out"),
@@ -174,6 +175,16 @@ class SelftestRunnerTests(unittest.TestCase):
                     output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
                     expected = "configured" if preset else "default"
                     self.assertIn(f"Z3 version 4.15.3 - {expected}", output)
+
+    def test_help_with_cdpath_set(self) -> None:
+        self.env["CDPATH"] = "."
+        for name in ("run_selftest.sh", "run_holsmt_tests.sh", "verify_z3_versions.sh"):
+            with self.subTest(script=name):
+                result = subprocess.run(
+                    [f"tools/{name}", "--help"], cwd=RUNNER.parent.parent,
+                    env=self.env, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"

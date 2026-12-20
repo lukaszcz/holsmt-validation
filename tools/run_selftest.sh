@@ -43,6 +43,7 @@
 # simply skipped by the selftest.
 #
 set -u
+unset CDPATH
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 source "$script_dir/solver_env.sh" || exit 2
@@ -53,6 +54,7 @@ else
   holsmt_dir=$(cd "$script_dir/.." && pwd)        # src/HolSmt
   repo_root=$(cd "$holsmt_dir/../.." && pwd)
 fi
+export HOLSMT_ROOT="$repo_root"
 
 shards=${SHARDS:-8}
 jobs=${JOBS:-auto}

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+unset CDPATH
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/solver_env.sh"
 validation_root=$(cd "$script_dir/.." && pwd)
 repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
+export HOLSMT_ROOT="$repo_root"
 out_dir="$validation_root/.holsmt-ci"
 include_docker=false
 clean_first=true
@@ -417,6 +419,7 @@ if "$include_docker"; then
         --tag "holsmt-z3:$z3_version" \
         --build-arg SML=poly \
         --build-arg "Z3_VERSION=$z3_version" \
+        --build-arg CSDP_VERSION=1 \
         --build-arg 'BUILDOPTS=--no-cache --expk -j4' \
         -f developers/docker-ci/Dockerfile .
 
