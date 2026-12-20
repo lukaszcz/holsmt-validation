@@ -3,6 +3,7 @@
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$script_dir/solver_env.sh"
 validation_root=$(cd "$script_dir/.." && pwd)
 repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
 
@@ -111,6 +112,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 cd "$repo_root"
+anchor_solver_path
 
 need_cmd curl
 need_cmd jq
@@ -359,7 +361,9 @@ val _ = OS.Process.exit
      OS.Process.failure);
 EOF
   replay_smoke_script=$(cd "$(dirname "$replay_smoke_script")" && pwd)/$(basename "$replay_smoke_script")
-  if ! (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$z3_path" \
+  local HOL4_Z3_EXECUTABLE="$z3_path"
+  prepare_solver_executable HOL4_Z3_EXECUTABLE || die "cannot prepare Z3 executable: $z3_path"
+  if ! (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
       ../../bin/hol < "$replay_smoke_script") \
       > "$result_dir/nonlinear-replay.stdout" \
       2> "$result_dir/nonlinear-replay.stderr"; then
@@ -380,7 +384,7 @@ EOF
   # a single long-lived run cannot exhaust memory and be OOM-killed (which
   # would masquerade as a skipped verification).  The driver returns nonzero
   # if any shard fails or times out.
-  if ! env HOL4_Z3_EXECUTABLE="$z3_path" HOL4_CVC_EXECUTABLE= \
+  if ! env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
       SHARD_TIMEOUT="$timeout_seconds" \
       "$script_dir/run_selftest.sh" --no-build \
         --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" \

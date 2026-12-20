@@ -3,6 +3,7 @@
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$script_dir/solver_env.sh"
 validation_root=$(cd "$script_dir/.." && pwd)
 repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
 out_dir="$validation_root/.holsmt-ci"
@@ -65,18 +66,12 @@ z3_version_number() {
 resolve_executable() {
   local name=$1
   local value=$2
-  local resolved
-
-  if [[ "$value" == */* ]]; then
-    [ -x "$value" ] || die "$name is not executable: $value"
-    printf '%s\n' "$value"
-    return 0
+  if [[ "$value" != */* ]]; then
+    value=$(type -P -- "$value") || die "$name is not on PATH"
   fi
-
-  resolved=$(command -v "$value" || true)
-  [ -n "$resolved" ] || die "$name is not on PATH or executable: $value"
-  [ -x "$resolved" ] || die "$name resolved to a non-executable path: $resolved"
-  printf '%s\n' "$resolved"
+  [[ "$value" = /* ]] || value="$PWD/$value"
+  [ -f "$value" ] && [ -x "$value" ] || die "$name is not executable: $value"
+  printf '%s\n' "$value"
 }
 
 discover_z3_versions() {
@@ -152,17 +147,16 @@ while [ "$#" -gt 0 ]; do
 done
 
 cd "$repo_root"
+anchor_solver_path
 
 [ -x bin/Holmake ] || die "bin/Holmake is missing or not executable; build HOL first"
 [ -x bin/hol ] || die "bin/hol is missing or not executable; build HOL first"
 
-if [ -n "${HOL4_Z3_EXECUTABLE:-}" ]; then
-  HOL4_Z3_EXECUTABLE=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
-  export HOL4_Z3_EXECUTABLE
-else
-  HOL4_Z3_EXECUTABLE=$(resolve_executable z3 z3)
-  export HOL4_Z3_EXECUTABLE
-fi
+export HOL4_Z3_EXECUTABLE="${HOL4_Z3_EXECUTABLE:-z3}"
+z3_path=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
+for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+  prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
+done
 
 z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1 || true)
 z3_version=$(z3_version_number "$z3_version_output" || true)
@@ -347,7 +341,7 @@ run "Run live Z3 proof rule gate" \
 run "Run full Z3 verifier for configured executable" \
   "$script_dir/verify_z3_versions.sh" \
     --versions "$z3_version" \
-    --z3 "$z3_version:$HOL4_Z3_EXECUTABLE" \
+    --z3 "$z3_version:$z3_path" \
     --out-dir "$out_dir/z3-version-current"
 
 run "Run HOL typecheck driver conformance" \

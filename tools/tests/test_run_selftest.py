@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ RUNNER = Path(__file__).resolve().parents[1] / "run_selftest.sh"
 
 class SelftestRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
+        temporary = tempfile.TemporaryDirectory(prefix="holsmt runner ")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.holsmt = self.root / "src/HolSmt"
@@ -62,6 +63,7 @@ class SelftestRunnerTests(unittest.TestCase):
             'for solver in "$HOL4_Z3_EXECUTABLE" "$HOL4_CVC_EXECUTABLE" '
             '"$HOL4_CSDP_EXECUTABLE" "$HOL4_YICES_EXECUTABLE"; do\n'
             '  test -x "$solver"\n'
+            '  $solver\n'
             'done\n'
             'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
             '"$HOL4_SELFTEST_SHARD"',
@@ -109,6 +111,58 @@ class SelftestRunnerTests(unittest.TestCase):
                     for shard in range(2):
                         output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
                         self.assertIn("configured solver", output)
+
+    def test_full_gate_keeps_bare_z3_callable(self) -> None:
+        tools = self.root / "validation/tools"
+        tools.mkdir(parents=True)
+        for name in ("run_holsmt_tests.sh", "run_selftest.sh", "solver_env.sh"):
+            shutil.copy2(RUNNER.parent / name, tools / name)
+        verifier = tools / "verify_z3_versions.sh"
+        verifier.write_text(
+            '#!/bin/sh\nset -eu\nfor arg; do\n'
+            '  case "$arg" in 4.15.3:*) test -x "${arg#*:}";; esac\n'
+            'done\n'
+        )
+        verifier.chmod(0o755)
+        complete = tools / "run_complete_smtlib_conformance.sh"
+        complete.write_text("#!/bin/sh\nexit 0\n")
+        complete.chmod(0o755)
+        coverage = tools / "coverage"
+        coverage.mkdir()
+        for name in ("smtlib_coverage.json", "SMTLIB_COVERAGE.md"):
+            (coverage / name).touch()
+        sos = self.root / "src/real/selftest_sos.exe"
+        sos.parent.mkdir()
+        sos.write_text("#!/bin/sh\nexit 0\n")
+        sos.chmod(0o755)
+        self.executable("python3", ":")
+        self.executable("z3-probe", 'printf "Z3 version 4.15.3 - 64 bit\\n"')
+        self.executable("z3", 'printf "Z3 version 4.15.3 - 64 bit\\n"')
+        self.executable(
+            "hol",
+            '$HOL4_Z3_EXECUTABLE -version\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        solver_bin = self.root / "solver bin"
+        solver_bin.symlink_to(self.root / "bin", target_is_directory=True)
+        self.env.update({
+            "PATH": "solver bin:" + self.env["PATH"],
+            "HOME": str(self.root),
+            "SHARDS": "2", "JOBS": "1", "OUT_DIR": str(self.root / "out"),
+        })
+        for preset in ("z3-probe", ""):
+            with self.subTest(preset=preset):
+                self.env["HOL4_Z3_EXECUTABLE"] = preset
+                result = subprocess.run(
+                    [str(tools / "run_holsmt_tests.sh"), "--no-clean"],
+                    cwd=self.root, env=self.env, text=True, capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("ALL SHARDS PASSED (2 shards)", result.stdout)
+                for shard in range(2):
+                    output = (self.root / "out" / f"shard-{shard}.stdout").read_text()
+                    self.assertIn("Z3 version 4.15.3", output)
 
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
