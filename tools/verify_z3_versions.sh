@@ -116,6 +116,7 @@ done
 [ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
 declare -A seen_versions=()
 for version in "${versions[@]}"; do
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid Z3 version: $version"
   [ "${seen_versions[$version]+x}" != x ] || die "duplicate Z3 version: $version"
   seen_versions[$version]=1
 done

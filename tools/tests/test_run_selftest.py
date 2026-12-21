@@ -263,7 +263,7 @@ class SelftestRunnerTests(unittest.TestCase):
         verifier.write_text(
             '#!/bin/sh\nset -eu\nfound=false\nwhile [ "$#" -gt 0 ]; do\n'
             '  case "$1" in\n'
-            '    4.15.3:*) test -x "${1#*:}"; found=true;;\n'
+            '    4.15.3:*) test -x "${1#*:}"; "${1#*:}" -version >/dev/null; found=true;;\n'
             '    --out-dir) shift; case "$1" in "$EXPECTED_GATE_OUT"/*) ;; *) exit 1;; esac;;\n'
             '  esac\n  shift\n'
             'done\n"$found"\n'
@@ -287,6 +287,7 @@ class SelftestRunnerTests(unittest.TestCase):
         sos.chmod(0o755)
         self.executable("python3", 'if [ "$1" = - ]; then exit 1; fi')
         self.executable("z3-probe", 'printf "Z3 version 4.15.3 - configured\\n"')
+        self.executable("z3-4.15.0-broken", 'printf "Z3 version 4.15.3\\n"; exit 1')
         self.executable("z3", 'printf "Z3 version 4.15.3 - default\\n"')
         self.executable("cvc5-probe", 'printf "cvc5 version 1.3.4\\n"')
         self.executable("versioned-z3", 'printf "Z3 version 4.11.2\\n"')
@@ -311,6 +312,15 @@ class SelftestRunnerTests(unittest.TestCase):
             "LC_ALL": "C",
         })
         self.env.pop("HOME", None)
+        self.env["HOL4_Z3_EXECUTABLE"] = "z3-4.15.0-broken"
+        result = subprocess.run(
+            [str(tools / "run_holsmt_tests.sh"), "--no-clean", "--out-dir", "gate reports"],
+            cwd=caller, env=self.env, text=True, capture_output=True, check=False,
+        )
+        with self.subTest(preset="broken probe"):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Z3 version probe failed", result.stderr)
+            self.assertNotIn("==>", result.stdout)
         for preset in ("z3-probe", "./solver bin/z3-probe", "", None):
             with self.subTest(preset=preset):
                 self.env["Z3"] = "./solver bin/z3-probe"
@@ -599,6 +609,16 @@ class SelftestRunnerTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse((self.root / "matrix/results").exists())
 
+    def test_version_verifier_rejects_path_alias_release(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        result = self.run_local_version_verifier(
+            "--versions", "4.15.3/ 4.15.3",
+            "--z3", f"4.15.3/:{self.root / 'bin/z3-verifier'}",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("invalid Z3 version", result.stderr)
+        self.assertFalse((self.root / "matrix/results").exists())
+
     def test_help_with_cdpath_set(self) -> None:
         self.env["CDPATH"] = "."
         for name in ("run_selftest.sh", "run_holsmt_tests.sh", "verify_z3_versions.sh"):
@@ -693,6 +713,24 @@ class SelftestRunnerTests(unittest.TestCase):
             os.close(fd)
         result = self.run_selftest("--no-build")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "requires non-root file permissions")
+    def test_unwritable_output_cannot_start_shards(self) -> None:
+        out = self.root / "out"
+        out.mkdir()
+        (out / ".holsmt-selftest.lock").touch()
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        out.chmod(0o555)
+        try:
+            result = self.run_selftest("--no-build")
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertFalse((self.root / "actually-ran").exists())
+        finally:
+            out.chmod(0o755)
 
     def test_unreadable_output_cannot_reuse_passing_reports(self) -> None:
         out = self.root / "out"

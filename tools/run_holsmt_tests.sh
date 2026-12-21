@@ -95,7 +95,7 @@ discover_z3_versions() {
   done
 
   for candidate in "${candidates[@]}"; do
-    output=$("$candidate" -version 2>&1 || true)
+    output=$("$candidate" -version 2>&1) || continue
     version=$(z3_version_number "$output" || true)
     [ -n "$version" ] || continue
     is_supported_z3_version "$output" || continue
@@ -160,7 +160,8 @@ if [ -n "${OUT_DIR:-}" ] && [[ "$OUT_DIR" != /* ]]; then
 fi
 cd "$repo_root"
 
-z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1 || true)
+z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1) ||
+  die "Z3 version probe failed: ${z3_version_output:-unknown}"
 z3_version=$(z3_version_number "$z3_version_output" || true)
 if ! is_supported_z3_version "$z3_version_output"; then
   if "$allow_unsupported_z3"; then

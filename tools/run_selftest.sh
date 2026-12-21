@@ -239,6 +239,9 @@ rm -f "$out_dir"/shard-*.stdout "$out_dir"/shard-*.status || exit 2
 # Globs cannot enumerate an unreadable directory, even if its files are readable.
 for ((k = 0; k < shards; k++)); do
   rm -f -- "$out_dir/shard-$k.stdout" "$out_dir/shard-$k.status" || exit 2
+  # Check both report paths before starting HOL, leaving no completion status.
+  touch -- "$out_dir/shard-$k.stdout" "$out_dir/shard-$k.status" || exit 2
+  rm -f -- "$out_dir/shard-$k.stdout" "$out_dir/shard-$k.status" || exit 2
 done
 
 printf 'Selftest: %d shards, %d concurrent, --maxheap %s MB, RSS budget '\
