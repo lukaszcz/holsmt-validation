@@ -164,6 +164,29 @@ class SelftestRunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "out/shard-0.stdout").read_text().count("legacy solver"), 2)
 
+    def test_missing_configured_solver_is_not_replaced(self) -> None:
+        self.env["HOME"] = str(self.root)
+        self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
+        self.executable("z3-4.15-fixture", ":")
+        self.executable("cvc5-fixture", ":")
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        original_env = self.env.copy()
+        for primary, legacy in (
+            ("HOL4_Z3_EXECUTABLE", "Z3"), ("HOL4_CVC_EXECUTABLE", "CVC5")
+        ):
+            for setting in (primary, legacy):
+                with self.subTest(setting=setting):
+                    self.env = original_env.copy()
+                    self.env.pop(primary)
+                    self.env[setting] = "missing-configured-solver"
+                    result = self.run_selftest("--no-build")
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertFalse((self.root / "actually-ran").exists())
+
     def test_shard_count_is_decimal(self) -> None:
         self.executable(
             "hol", 'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '

@@ -40,7 +40,7 @@
 # Solver executables: HOL4_Z3_EXECUTABLE / HOL4_CVC_EXECUTABLE are used if
 # set; otherwise Z3 / CVC5 are used if configured. With neither setting, z3
 # (preferring z3-4.15.x) and cvc5 are resolved from ~/.local/bin and PATH.
-# A missing solver is not fatal -- its columns are skipped by the selftest.
+# Unconfigured unavailable solvers are skipped. An invalid selection is an error.
 #
 set -u
 unset CDPATH
@@ -98,24 +98,26 @@ if [ ! -f "$selftest_dir/selftest.sml" ]; then
   printf 'HolSmt selftest source not found: %s/selftest.sml\n' "$selftest_dir" >&2; exit 2
 fi
 
-# --- resolve solver executables (non-fatal if absent) ----------------------
+# --- resolve solver executables ---------------------------------------------
 
 anchor_solver_path || exit 2
 use_legacy_solver_settings
 
-# Resolve a solver: honour a preset env value if it is executable, else scan
-# ~/.local/bin then PATH for the given glob patterns (tried in order).
-# Prints the executable name or path, or nothing if none found.
+# Resolve a configured solver, or discover one when no selection was made.
 resolve_solver() {
   local preset=$1; shift
-  local executable=$preset
-  case "$preset" in
-    ""|/*) ;;
-    */*) preset="$PWD/$preset"; executable=$preset ;;
-    *) executable=$(type -P -- "$preset") || executable="" ;;
-  esac
-  if [ -f "$executable" ] && [ -x "$executable" ]; then
-    printf '%s\n' "$preset"; return 0
+  if [ -n "$preset" ]; then
+    local executable=$preset
+    case "$preset" in
+      /*) ;;
+      */*) preset="$PWD/$preset"; executable=$preset ;;
+      *) executable=$(type -P -- "$preset") || executable="" ;;
+    esac
+    if [ -f "$executable" ] && [ -x "$executable" ]; then
+      printf '%s\n' "$preset"; return 0
+    fi
+    printf 'Configured solver is not executable: %s\n' "$preset" >&2
+    return 2
   fi
   local -a dirs=("$HOME/.local/bin" "${path_dirs[@]}")
   local d pat cand
@@ -128,14 +130,14 @@ resolve_solver() {
       done
     done
   done
-  return 1
+  return 0
 }
 
 if [ "${HOL4_Z3_EXECUTABLE+x}" = x ] && [ -z "$HOL4_Z3_EXECUTABLE" ]; then
   z3=""
 else
   z3=$(resolve_solver "${HOL4_Z3_EXECUTABLE:-}" \
-    'z3-4.15*' 'z3-4.1*' 'z3-*' 'z3')
+    'z3-4.15*' 'z3-4.1*' 'z3-*' 'z3') || exit 2
 fi
 if [ -n "$z3" ]; then
   export HOL4_Z3_EXECUTABLE="$z3"
@@ -147,7 +149,7 @@ fi
 if [ "${HOL4_CVC_EXECUTABLE+x}" = x ] && [ -z "$HOL4_CVC_EXECUTABLE" ]; then
   cvc=""
 else
-  cvc=$(resolve_solver "${HOL4_CVC_EXECUTABLE:-}" 'cvc5-*' 'cvc5')
+  cvc=$(resolve_solver "${HOL4_CVC_EXECUTABLE:-}" 'cvc5-*' 'cvc5') || exit 2
 fi
 if [ -n "$cvc" ]; then
   export HOL4_CVC_EXECUTABLE="$cvc"
