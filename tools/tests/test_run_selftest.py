@@ -334,6 +334,10 @@ class SelftestRunnerTests(unittest.TestCase):
         cache_version.symlink_to(installed, target_is_directory=True)
         self.executable("z3-release", 'printf "Z3 version 4.15.3\\n"')
         cached.symlink_to(self.root / "bin/z3-release")
+        self.executable("z3-stale", 'printf "Z3 version 4.14.1\\n"')
+        stale_candidate = installed / "old/bin/z3"
+        stale_candidate.parent.mkdir(parents=True)
+        stale_candidate.symlink_to(self.root / "bin/z3-stale")
         stale_result = physical / "matrix reports/results/4.12.4/result.json"
         stale_result.parent.mkdir(parents=True)
         stale_result.write_text('{"version":"4.12.4","status":"fail"}\n')
@@ -345,18 +349,27 @@ class SelftestRunnerTests(unittest.TestCase):
             '  printf "Testing HolSmtLib\\nall tests successful\\n"\nfi',
         )
         self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
-        result = subprocess.run(
-            [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
-             "--shards", "1", "--jobs", "1", "--download-dir", "cache dir",
-             "--out-dir", "link/../matrix reports"],
-            cwd=caller, env=self.env, text=True, capture_output=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        report = json.loads((physical / "matrix reports/report.json").read_text())
-        self.assertEqual(len(report["versions"]), 1)
-        self.assertEqual(report["versions"][0]["z3_path"], str(cached))
-        self.assertEqual(report["versions"][0]["status"], "pass")
-        self.assertEqual(stale_smoke.read_text(), "stale smoke script\n")
+        self.env["LC_ALL"] = "C"
+        for from_cache in (True, False):
+            with self.subTest(from_cache=from_cache):
+                if not from_cache:
+                    cached.unlink()
+                    self.env["FIXTURE_RELEASE"] = str(self.root / "bin/z3-release")
+                    self.env["FIXTURE_CACHE"] = str(cached)
+                    self.executable("curl", ":")
+                    self.executable("unzip", 'ln -s "$FIXTURE_RELEASE" "$FIXTURE_CACHE"')
+                result = subprocess.run(
+                    [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
+                     "--shards", "1", "--jobs", "1", "--download-dir", "cache dir",
+                     "--out-dir", "link/../matrix reports"],
+                    cwd=caller, env=self.env, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = json.loads((physical / "matrix reports/report.json").read_text())
+                self.assertEqual(len(report["versions"]), 1)
+                self.assertEqual(report["versions"][0]["z3_path"], str(cached))
+                self.assertEqual(report["versions"][0]["status"], "pass")
+                self.assertEqual(stale_smoke.read_text(), "stale smoke script\n")
 
     def test_version_verifier_rejects_locked_output(self) -> None:
         out = self.root / "matrix reports"

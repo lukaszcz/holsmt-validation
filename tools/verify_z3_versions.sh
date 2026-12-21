@@ -191,15 +191,16 @@ find_z3_candidates() {
 }
 
 is_usable_z3() {
-  local z3_path=$1
-  "$z3_path" -version >/dev/null 2>&1
+  local z3_path=$1 expected_version=$2 output
+  output=$("$z3_path" -version 2>&1) || return 1
+  [ "$(z3_version_number "$output")" = "$expected_version" ]
 }
 
 download_z3() {
   local version=$1 version_dir zip asset url z3_path
   version_dir="$download_dir/z3-$version"
   while IFS= read -r -d '' z3_path; do
-    if is_usable_z3 "$z3_path"; then
+    if is_usable_z3 "$z3_path" "$version"; then
       printf '%s\n' "$z3_path"
       return 0
     fi
@@ -215,7 +216,7 @@ download_z3() {
     if curl -fL --retry 3 --connect-timeout 20 -o "$zip" "$url"; then
       unzip -q -o "$zip" -d "$version_dir"
       while IFS= read -r -d '' z3_path; do
-        if is_usable_z3 "$z3_path"; then
+        if is_usable_z3 "$z3_path" "$version"; then
           printf '%s\n' "$z3_path"
           return 0
         fi

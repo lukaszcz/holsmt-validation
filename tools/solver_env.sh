@@ -67,3 +67,12 @@ prepare_solver_executable() {
   fi
   export "$variable=$executable"
 }
+
+z3_version_number() {
+  local output=$1
+  if [[ "$output" =~ Z3[[:space:]]version[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}

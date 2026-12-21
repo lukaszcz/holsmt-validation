@@ -43,29 +43,12 @@ die() {
 }
 
 is_supported_z3_version() {
-  local output=$1
-  local major minor patch
-
-  if [[ "$output" =~ Z3[[:space:]]version[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-    major=${BASH_REMATCH[1]}
-    minor=${BASH_REMATCH[2]}
-    patch=${BASH_REMATCH[3]}
-
-    case "$major.$minor.$patch" in
-      4.11.2|4.12.4|4.13.0|4.14.1|4.15.3) return 0 ;;
-    esac
-  fi
-
-  return 1
-}
-
-z3_version_number() {
-  local output=$1
-  if [[ "$output" =~ Z3[[:space:]]version[[:space:]]([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-    return 0
-  fi
-  return 1
+  local version
+  version=$(z3_version_number "$1") || return 1
+  case "$version" in
+    4.11.2|4.12.4|4.13.0|4.14.1|4.15.3) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 resolve_executable() {
