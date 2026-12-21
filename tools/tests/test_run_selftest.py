@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shutil
@@ -187,6 +188,24 @@ class SelftestRunnerTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                     self.assertFalse((self.root / "actually-ran").exists())
 
+    def test_unavailable_optional_solver_fails_at_setup(self) -> None:
+        non_executable = self.root / "non-executable"
+        non_executable.touch()
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        original_env = self.env.copy()
+        for variable in ("HOL4_CSDP_EXECUTABLE", "HOL4_YICES_EXECUTABLE"):
+            for executable in ("missing-configured-solver", str(non_executable)):
+                with self.subTest(variable=variable, executable=executable):
+                    self.env = original_env.copy()
+                    self.env[variable] = executable
+                    result = self.run_selftest("--no-build")
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertFalse((self.root / "actually-ran").exists())
+
     def test_discovery_uses_path_without_home(self) -> None:
         self.env.pop("HOME", None)
         self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
@@ -222,12 +241,12 @@ class SelftestRunnerTests(unittest.TestCase):
             shutil.copy2(RUNNER.parent / name, tools / name)
         verifier = tools / "verify_z3_versions.sh"
         verifier.write_text(
-            '#!/bin/sh\nset -eu\nwhile [ "$#" -gt 0 ]; do\n'
+            '#!/bin/sh\nset -eu\nfound=false\nwhile [ "$#" -gt 0 ]; do\n'
             '  case "$1" in\n'
-            '    4.15.3:*) test -x "${1#*:}";;\n'
+            '    4.15.3:*) test -x "${1#*:}"; found=true;;\n'
             '    --out-dir) shift; case "$1" in "$EXPECTED_GATE_OUT"/*) ;; *) exit 1;; esac;;\n'
             '  esac\n  shift\n'
-            'done\n'
+            'done\n"$found"\n'
         )
         verifier.chmod(0o755)
         complete = tools / "run_complete_smtlib_conformance.sh"
@@ -244,6 +263,7 @@ class SelftestRunnerTests(unittest.TestCase):
         self.executable("python3", ":")
         self.executable("z3-probe", 'printf "Z3 version 4.15.3 - configured\\n"')
         self.executable("z3", 'printf "Z3 version 4.15.3 - default\\n"')
+        (self.root / "bin/z3-4.15.3").symlink_to("z3-probe")
         self.executable(
             "hol",
             '$HOL4_Z3_EXECUTABLE -version\n'
@@ -255,7 +275,7 @@ class SelftestRunnerTests(unittest.TestCase):
         solver_bin.symlink_to(self.root / "bin", target_is_directory=True)
         self.env.update({
             "HOLSMT_ROOT": "..",
-            "PATH": "solver bin:" + self.env["PATH"],
+            "PATH": "solver bin:/usr/bin:/bin",
             "SHARDS": "2", "JOBS": "1", "OUT_DIR": "out",
             "EXPECTED_GATE_OUT": str(caller / "gate reports"),
         })
@@ -324,6 +344,26 @@ class SelftestRunnerTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_script_directory_uses_physical_parent(self) -> None:
+        physical = self.root / "physical"
+        (physical / "target").mkdir(parents=True)
+        (self.root / "link").symlink_to(physical / "target", target_is_directory=True)
+        tools = physical / "validation/tools"
+        tools.mkdir(parents=True)
+        logical = self.root / "validation/tools"
+        logical.mkdir(parents=True)
+        (logical / "solver_env.sh").write_text("exit 77\n")
+        shutil.copy2(RUNNER.parent / "solver_env.sh", tools)
+        for name in ("run_selftest.sh", "run_holsmt_tests.sh", "verify_z3_versions.sh"):
+            with self.subTest(script=name):
+                shutil.copy2(RUNNER.parent / name, tools)
+                result = subprocess.run(
+                    [str(self.root / "link/../validation/tools" / name), "--help"],
+                    cwd=self.root, env=self.env, text=True, capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
         alias.parent.mkdir()
@@ -363,6 +403,29 @@ class SelftestRunnerTests(unittest.TestCase):
         result = self.run_selftest("--no-build")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertFalse((self.root / "actually-ran").exists())
+
+    def test_locked_output_preserves_active_reports(self) -> None:
+        out = self.root / "out"
+        out.mkdir()
+        report = out / "shard-0.stdout"
+        report.write_text("active run\n")
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'if flock -n "$HOLSMT_ROOT/out" true; then exit 1; fi\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        fd = os.open(out, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_selftest("--no-build")
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertFalse((self.root / "actually-ran").exists())
+            self.assertEqual(report.read_text(), "active run\n")
+        finally:
+            os.close(fd)
+        result = self.run_selftest("--no-build")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unreadable_output_cannot_reuse_passing_reports(self) -> None:
         out = self.root / "out"

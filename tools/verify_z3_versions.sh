@@ -3,10 +3,10 @@
 set -euo pipefail
 unset CDPATH
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+script_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$script_dir/solver_env.sh"
-validation_root=$(cd "$script_dir/.." && pwd)
-repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
+validation_root=$(cd -P -- "$script_dir/.." && pwd -P)
+repo_root=$(cd -P -- "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd -P)
 export HOLSMT_ROOT="$repo_root"
 
 versions=(4.11.2 4.12.4 4.13.0 4.14.1 4.15.3)

@@ -46,14 +46,14 @@
 set -u
 unset CDPATH
 
-script_dir=$(cd "$(dirname "$0")" && pwd)
+script_dir=$(cd -P -- "$(dirname -- "$0")" && pwd -P) || exit 2
 source "$script_dir/solver_env.sh" || exit 2
 if [ -n "${HOLSMT_ROOT:-}" ]; then
-  repo_root=$(cd "$HOLSMT_ROOT" && pwd)
+  repo_root=$(cd -P -- "$HOLSMT_ROOT" && pwd -P) || exit 2
   holsmt_dir="$repo_root/src/HolSmt"
 else
-  holsmt_dir=$(cd "$script_dir/.." && pwd)        # src/HolSmt
-  repo_root=$(cd "$holsmt_dir/../.." && pwd)
+  holsmt_dir=$(cd -P -- "$script_dir/.." && pwd -P)        # src/HolSmt
+  repo_root=$(cd -P -- "$holsmt_dir/../.." && pwd -P)
 fi
 export HOLSMT_ROOT="$repo_root"
 
@@ -167,6 +167,15 @@ for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HO
   prepare_solver_executable "$solver_var" || exit 2
 done
 
+mkdir -p -- "$out_dir" || exit 2
+[[ "$out_dir" = /* ]] || out_dir="./$out_dir"
+out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd -P) || exit 2
+exec {report_lock}< "$out_dir" || exit 2
+if ! flock -n "$report_lock"; then
+  printf 'Cannot acquire exclusive shard report directory lock: %s\n' "$out_dir" >&2
+  exit 2
+fi
+
 # --- build what is missing (incremental; fast when up to date) -------------
 
 if [ "$do_build" = 1 ]; then
@@ -207,9 +216,6 @@ if [ "$jobs" -gt "$by_watchdog" ]; then
   jobs=$by_watchdog
 fi
 
-mkdir -p -- "$out_dir" || exit 2
-[[ "$out_dir" = /* ]] || out_dir="./$out_dir"
-out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd -P) || exit 2
 rm -f "$out_dir"/shard-*.stdout "$out_dir"/shard-*.status || exit 2
 # Globs cannot enumerate an unreadable directory, even if its files are readable.
 for ((k = 0; k < shards; k++)); do

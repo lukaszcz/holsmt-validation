@@ -3,10 +3,10 @@
 set -euo pipefail
 unset CDPATH
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+script_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$script_dir/solver_env.sh"
-validation_root=$(cd "$script_dir/.." && pwd)
-repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
+validation_root=$(cd -P -- "$script_dir/.." && pwd -P)
+repo_root=$(cd -P -- "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd -P)
 export HOLSMT_ROOT="$repo_root"
 out_dir="$validation_root/.holsmt-ci"
 include_docker=false
@@ -106,7 +106,7 @@ discover_z3_versions() {
   for search_dir in "${search_dirs[@]}"; do
     while IFS= read -r candidate; do
       candidates+=("$candidate")
-    done < <(find "$search_dir" -maxdepth 1 -type f -executable \
+    done < <(find -L "$search_dir" -maxdepth 1 -type f -executable \
       -name 'z3-[0-9]*' | sort)
   done
 

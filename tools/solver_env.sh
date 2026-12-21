@@ -36,31 +36,33 @@ prepare_solver_executable() {
     "") return 0 ;;
     /*) ;;
     */*) executable="$PWD/$executable" ;;
-    *) executable=$(type -P -- "$executable") || return 0 ;;
+    *) executable=$(type -P -- "$executable") || executable="" ;;
   esac
+  if [ ! -f "$executable" ] || [ ! -x "$executable" ]; then
+    printf 'Configured solver %s is not executable: %s\n' "$variable" "${!variable}" >&2
+    return 1
+  fi
 
   # HOL constructs unquoted shell commands, but other consumers need an
   # actual executable filename. Launch the exact file via a safe pathname.
   if [[ "$executable" == *[!a-zA-Z0-9_./+:-]* ]]; then
-    if [ -f "$executable" ] && [ -x "$executable" ]; then
-      if [ -z "$solver_launcher_dir" ]; then
-        solver_launcher_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/holsmt-solvers.XXXXXXXX") || return 1
-        trap 'rm -rf -- "$solver_launcher_dir"' EXIT
-        if [[ "$solver_launcher_dir" == *[!a-zA-Z0-9_./+:-]* ]]; then
-          if [[ "$solver_launcher_dir" == *:* ]]; then
-            printf 'Cannot add solver launcher directory to PATH: %s\n' "$solver_launcher_dir" >&2
-            return 1
-          fi
-          export PATH="$solver_launcher_dir:$PATH"
+    if [ -z "$solver_launcher_dir" ]; then
+      solver_launcher_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/holsmt-solvers.XXXXXXXX") || return 1
+      trap 'rm -rf -- "$solver_launcher_dir"' EXIT
+      if [[ "$solver_launcher_dir" == *[!a-zA-Z0-9_./+:-]* ]]; then
+        if [[ "$solver_launcher_dir" == *:* ]]; then
+          printf 'Cannot add solver launcher directory to PATH: %s\n' "$solver_launcher_dir" >&2
+          return 1
         fi
+        export PATH="$solver_launcher_dir:$PATH"
       fi
-      local launcher="$solver_launcher_dir/${solver_launcher_dir##*/}-$variable"
-      printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$executable" > "$launcher" || return 1
-      chmod +x "$launcher" || return 1
-      executable=$launcher
-      if [[ "$launcher" == *[!a-zA-Z0-9_./+:-]* ]]; then
-        executable=${launcher##*/}
-      fi
+    fi
+    local launcher="$solver_launcher_dir/${solver_launcher_dir##*/}-$variable"
+    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$executable" > "$launcher" || return 1
+    chmod +x "$launcher" || return 1
+    executable=$launcher
+    if [[ "$launcher" == *[!a-zA-Z0-9_./+:-]* ]]; then
+      executable=${launcher##*/}
     fi
   fi
   export "$variable=$executable"
