@@ -39,7 +39,7 @@ Options:
   --out-dir DIR         Output directory
                         (default: validation checkout/.holsmt-z3-version-matrix)
   --download-dir DIR    Download/cache directory (default: OUT_DIR/downloads)
-  --timeout SECONDS     Per-shard selftest timeout (default: 1800)
+  --timeout SECONDS     Per-shard timeout, positive integer seconds (default: 1800)
   --shards N            Selftest shards per version (default: 8; env SHARDS)
   --jobs J              Concurrent shards (default: 4; env JOBS)
   -h, --help            Show this help
@@ -113,6 +113,7 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+timeout_seconds=$(positive_decimal timeout "$timeout_seconds") || exit 1
 [ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
 declare -A seen_versions=()
 for version in "${versions[@]}"; do
@@ -404,7 +405,7 @@ EOF
   if [ "$replay_rc" -ne 0 ]; then
     detail=$(tail -n 80 "$result_dir/nonlinear-replay.stderr" \
       "$result_dir/nonlinear-replay.stdout" 2>/dev/null)
-    if grep -q "CSDP not found" "$result_dir/nonlinear-replay.stdout" \
+    if grep -Eq 'CSDP (executable )?not found' "$result_dir/nonlinear-replay.stdout" \
         "$result_dir/nonlinear-replay.stderr"; then
       write_result "$result_json" "$version" "blocked" "$z3_path" "$z3_output" \
         "nonlinear-replay-dependency" "$detail"
@@ -438,7 +439,7 @@ EOF
     fi
     phase="selftest"
     detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
-    if grep -q "CSDP not found" "$result_dir/selftest.stdout" "$result_dir/selftest.stderr"; then
+    if grep -Eq 'CSDP (executable )?not found' "$result_dir/selftest.stdout" "$result_dir/selftest.stderr"; then
       write_result "$result_json" "$version" "blocked" "$z3_path" "$z3_output" \
         "selftest-dependency" "$detail"
     else

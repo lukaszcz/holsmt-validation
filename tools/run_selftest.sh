@@ -27,7 +27,7 @@
 #   --jobs     auto       (JOBS)          concurrent shards; sized to host
 #                                         RAM/cores if unset
 #   --maxheap  5500       (MAXHEAP)       hard per-shard heap cap, MB
-#   --timeout  1800       (SHARD_TIMEOUT) per-shard wall-clock kill, seconds
+#   --timeout  1800       (SHARD_TIMEOUT) per-shard wall-clock kill, positive integer seconds
 #   --rss-limit-mb 9500   (RSS_LIMIT_MB) aggregate validation budget used
 #                                         to cap automatic concurrency
 #   --out      validation tools/selftest-shards
@@ -87,20 +87,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-positive_decimal() {
-  local name=$1 value=$2
-  if [[ "$value" =~ ^0*([1-9][0-9]*)$ ]] &&
-     [ "${BASH_REMATCH[1]}" -ge 1 ] 2>/dev/null; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-    return 0
-  fi
-  printf '%s must be a positive decimal integer\n' "$name" >&2
-  return 1
-}
-
 shards=$(positive_decimal shards "$shards") || exit 2
 maxheap=$(positive_decimal maxheap "$maxheap") || exit 2
 rss_limit_mb=$(positive_decimal rss-limit-mb "$rss_limit_mb") || exit 2
+timeout_seconds=$(positive_decimal timeout "$timeout_seconds") || exit 2
 if [ "$jobs" != auto ]; then
   jobs=$(positive_decimal jobs "$jobs") || exit 2
 fi

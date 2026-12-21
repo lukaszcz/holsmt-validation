@@ -1,4 +1,15 @@
-# Preserve solver selection across directory changes in the native runners.
+# Shared configuration helpers for the native runners.
+
+positive_decimal() {
+  local name=$1 value=$2
+  if [[ "$value" =~ ^0*([1-9][0-9]*)$ ]] &&
+     [ "${BASH_REMATCH[1]}" -ge 1 ] 2>/dev/null; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  printf '%s must be a positive decimal integer\n' "$name" >&2
+  return 1
+}
 
 anchor_solver_path() {
   local i

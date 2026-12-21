@@ -233,10 +233,10 @@ class SelftestRunnerTests(unittest.TestCase):
         )
         result = self.run_selftest(
             "--no-build", "--shards", "08", "--maxheap", "02800",
-            "--jobs", "01", "--rss-limit-mb", "09500",
+            "--jobs", "01", "--rss-limit-mb", "09500", "--timeout", "030",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("8 shards, 1 concurrent, --maxheap 2800 MB, RSS budget 9500 MB", result.stdout)
+        self.assertIn("8 shards, 1 concurrent, --maxheap 2800 MB, RSS budget 9500 MB, timeout 30s", result.stdout)
         for shard in range(8):
             self.assertIn(f"\n{shard}/8\n", (self.root / f"out/shard-{shard}.stdout").read_text())
 
@@ -247,12 +247,23 @@ class SelftestRunnerTests(unittest.TestCase):
             'printf "Testing HolSmtLib\\nall tests successful\\n"',
         )
         for flag, value in (("--maxheap", "0"), ("--maxheap", "4G"),
-                            ("--jobs", "invalid"), ("--rss-limit-mb", "invalid")):
+                            ("--jobs", "invalid"), ("--rss-limit-mb", "invalid"),
+                            ("--timeout", "30sec"), ("--timeout", "0")):
             with self.subTest(flag=flag, value=value):
                 result = self.run_selftest("--no-build", flag, value)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("positive decimal integer", result.stderr)
                 self.assertFalse((self.root / "actually-ran").exists())
+
+        self.env["SHARD_TIMEOUT"] = "30sec"
+        result = subprocess.run(
+            [str(RUNNER), "--no-build", "--shards", "1", "--jobs", "1",
+             "--out", str(self.root / "out")],
+            cwd=self.root, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("timeout must be a positive decimal integer", result.stderr)
+        self.assertFalse((self.root / "actually-ran").exists())
 
     def test_full_gate_keeps_bare_z3_callable(self) -> None:
         tools = self.root / "validation/tools"
@@ -478,8 +489,10 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertIn("maxheap must be a positive decimal integer", report["detail"])
                 self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
         self.env.pop("MAXHEAP", None)
-        for message, status in (("CSDP not found", "blocked"), ("failed on term", "fail")):
-            with self.subTest(status=status):
+        for message, status in (("CSDP not found", "blocked"),
+                                ("CSDP executable not found", "blocked"),
+                                ("failed on term", "fail")):
+            with self.subTest(message=message):
                 self.env["FIXTURE_SHARD_ERROR"] = message
                 self.executable(
                     "hol",
@@ -555,9 +568,23 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertNotIn("stale report", report["detail"])
                 self.assertEqual(stdout.read_text(), contents)
 
+    def test_version_verifier_rejects_invalid_timeout_before_build(self) -> None:
+        self.executable("Holmake", 'touch "$HOLSMT_ROOT/actually-built"')
+        self.executable("hol", 'touch "$HOLSMT_ROOT/actually-ran"')
+        for value in ("30sec", "0"):
+            with self.subTest(timeout=value):
+                result = self.run_local_version_verifier("--timeout", value)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("timeout must be a positive decimal integer", result.stderr)
+                self.assertFalse((self.root / "actually-built").exists())
+                self.assertFalse((self.root / "actually-ran").exists())
+                self.assertFalse((self.root / "matrix/report.json").exists())
+
     def test_version_verifier_nonlinear_failure_classification(self) -> None:
-        for message, status in (("CSDP not found", "blocked"), ("replay failed", "fail")):
-            with self.subTest(status=status):
+        for message, status in (("CSDP not found", "blocked"),
+                                ("CSDP executable not found", "blocked"),
+                                ("replay failed", "fail")):
+            with self.subTest(message=message):
                 self.env["FIXTURE_REPLAY_ERROR"] = message
                 self.executable(
                     "hol",
