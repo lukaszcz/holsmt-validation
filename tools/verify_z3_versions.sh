@@ -115,9 +115,14 @@ done
 
 caller_dir=$PWD
 anchor_solver_path
+use_legacy_solver_settings
 for solver_var in HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
   prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
 done
+[[ "$out_dir" = /* ]] || out_dir="$caller_dir/$out_dir"
+if [ -n "$download_dir" ] && [[ "$download_dir" != /* ]]; then
+  download_dir="$caller_dir/$download_dir"
+fi
 cd "$repo_root"
 
 need_cmd curl
@@ -187,12 +192,12 @@ is_usable_z3() {
 download_z3() {
   local version=$1 version_dir zip asset url z3_path
   version_dir="$download_dir/z3-$version"
-  for z3_path in $(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x 2>/dev/null | sort); do
+  while IFS= read -r -d '' z3_path; do
     if is_usable_z3 "$z3_path"; then
       printf '%s\n' "$z3_path"
       return 0
     fi
-  done
+  done < <(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x -print0 2>/dev/null | sort -z)
 
   z3_path=$(find_extracted_z3 "$version_dir" 2>/dev/null || true)
   if [ -n "$z3_path" ]; then
@@ -207,13 +212,13 @@ download_z3() {
     printf 'Trying %s\n' "$url" >&2
     if curl -fL --retry 3 --connect-timeout 20 -o "$zip" "$url"; then
       unzip -q -o "$zip" -d "$version_dir"
-      for z3_path in $(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x 2>/dev/null | sort); do
+      while IFS= read -r -d '' z3_path; do
         if is_usable_z3 "$z3_path"; then
           printf '%s\n' "$z3_path"
           return 0
         fi
         printf 'Ignoring unusable downloaded Z3 binary: %s\n' "$z3_path" >&2
-      done
+      done < <(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x -print0 2>/dev/null | sort -z)
     fi
   done < <(candidate_assets "$version" || true)
 

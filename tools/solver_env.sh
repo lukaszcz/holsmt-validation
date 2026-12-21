@@ -4,11 +4,26 @@ anchor_solver_path() {
   local i
   IFS=: read -r -a path_dirs <<< "${PATH:-}:"
   for i in "${!path_dirs[@]}"; do
-    [[ "${path_dirs[i]}" = /* ]] || path_dirs[i]="$PWD/${path_dirs[i]}"
+    if [[ "${path_dirs[i]}" != /* ]]; then
+      if [[ "$PWD" == *:* ]]; then
+        printf 'Cannot anchor relative PATH entries in directory containing a colon: %s\n' "$PWD" >&2
+        return 1
+      fi
+      path_dirs[i]="$PWD/${path_dirs[i]}"
+    fi
   done
   export PATH="$(IFS=:; printf '%s' "${path_dirs[*]}")"
   if [ -n "${TMPDIR:-}" ] && [[ "$TMPDIR" != /* ]]; then
     export TMPDIR="$PWD/$TMPDIR"
+  fi
+}
+
+use_legacy_solver_settings() {
+  if [ "${HOL4_Z3_EXECUTABLE+x}" != x ] && [ -n "${Z3:-}" ]; then
+    export HOL4_Z3_EXECUTABLE="$Z3"
+  fi
+  if [ "${HOL4_CVC_EXECUTABLE+x}" != x ] && [ -n "${CVC5:-}" ]; then
+    export HOL4_CVC_EXECUTABLE="$CVC5"
   fi
 }
 
@@ -21,14 +36,12 @@ prepare_solver_executable() {
     "") return 0 ;;
     /*) ;;
     */*) executable="$PWD/$executable" ;;
+    *) executable=$(type -P -- "$executable") || return 0 ;;
   esac
 
   # HOL constructs unquoted shell commands, but other consumers need an
   # actual executable filename. Launch the exact file via a safe pathname.
   if [[ "$executable" == *[!a-zA-Z0-9_./+:-]* ]]; then
-    if [[ "$executable" != */* ]]; then
-      executable=$(type -P -- "$executable") || return 0
-    fi
     if [ -f "$executable" ] && [ -x "$executable" ]; then
       if [ -z "$solver_launcher_dir" ]; then
         solver_launcher_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/holsmt-solvers.XXXXXXXX") || return 1

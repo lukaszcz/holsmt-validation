@@ -152,11 +152,16 @@ done
 [ -x "$repo_root/bin/hol" ] || die "bin/hol is missing or not executable; build HOL first"
 
 anchor_solver_path
+use_legacy_solver_settings
 export HOL4_Z3_EXECUTABLE="${HOL4_Z3_EXECUTABLE:-z3}"
 z3_path=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
 for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
   prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
 done
+[[ "$out_dir" = /* ]] || out_dir="$PWD/$out_dir"
+if [ -n "${OUT_DIR:-}" ] && [[ "$OUT_DIR" != /* ]]; then
+  export OUT_DIR="$PWD/$OUT_DIR"
+fi
 cd "$repo_root"
 
 z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1 || true)

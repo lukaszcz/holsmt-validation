@@ -38,9 +38,9 @@
 #                                         check and run what is already built
 #
 # Solver executables: HOL4_Z3_EXECUTABLE / HOL4_CVC_EXECUTABLE are used if
-# set; otherwise z3 (preferring z3-4.15.x) and cvc5 are resolved from
-# ~/.local/bin and PATH.  A missing solver is not fatal -- its columns are
-# simply skipped by the selftest.
+# set; otherwise Z3 / CVC5 are used if configured. With neither setting, z3
+# (preferring z3-4.15.x) and cvc5 are resolved from ~/.local/bin and PATH.
+# A missing solver is not fatal -- its columns are skipped by the selftest.
 #
 set -u
 unset CDPATH
@@ -80,9 +80,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$shards" -lt 1 ]; then
-  printf 'shards must be >= 1\n' >&2; exit 2
+if ! [[ "$shards" =~ ^0*([1-9][0-9]*)$ ]] || ! [ "${BASH_REMATCH[1]}" -ge 1 ]; then
+  printf 'shards must be a positive decimal integer\n' >&2; exit 2
 fi
+shards=${BASH_REMATCH[1]}
 
 hol="$repo_root/bin/hol"
 holmake="$repo_root/bin/Holmake"
@@ -99,9 +100,8 @@ fi
 
 # --- resolve solver executables (non-fatal if absent) ----------------------
 
-# Keep bare solver names usable after directory changes, including when
-# their PATH directory contains spaces (HOL constructs shell commands).
-anchor_solver_path
+anchor_solver_path || exit 2
+use_legacy_solver_settings
 
 # Resolve a solver: honour a preset env value if it is executable, else scan
 # ~/.local/bin then PATH for the given glob patterns (tried in order).
