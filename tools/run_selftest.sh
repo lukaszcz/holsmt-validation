@@ -82,10 +82,23 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if ! [[ "$shards" =~ ^0*([1-9][0-9]*)$ ]] || ! [ "${BASH_REMATCH[1]}" -ge 1 ]; then
-  printf 'shards must be a positive decimal integer\n' >&2; exit 2
+positive_decimal() {
+  local name=$1 value=$2
+  if [[ "$value" =~ ^0*([1-9][0-9]*)$ ]] &&
+     [ "${BASH_REMATCH[1]}" -ge 1 ] 2>/dev/null; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  printf '%s must be a positive decimal integer\n' "$name" >&2
+  return 1
+}
+
+shards=$(positive_decimal shards "$shards") || exit 2
+maxheap=$(positive_decimal maxheap "$maxheap") || exit 2
+rss_limit_mb=$(positive_decimal rss-limit-mb "$rss_limit_mb") || exit 2
+if [ "$jobs" != auto ]; then
+  jobs=$(positive_decimal jobs "$jobs") || exit 2
 fi
-shards=${BASH_REMATCH[1]}
 
 hol="$repo_root/bin/hol"
 holmake="$repo_root/bin/Holmake"

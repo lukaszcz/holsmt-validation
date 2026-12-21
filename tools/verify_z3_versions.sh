@@ -156,7 +156,9 @@ local_z3_for_version() {
     entry_version=${entry%%:*}
     entry_path=${entry#*:}
     if [ "$entry_version" = "$version" ]; then
-      [[ "$entry_path" = /* ]] || entry_path="$caller_dir/$entry_path"
+      if [ -n "$entry_path" ] && [[ "$entry_path" != /* ]]; then
+        entry_path="$caller_dir/$entry_path"
+      fi
       printf '%s\n' "$entry_path"
       return 0
     fi
@@ -264,8 +266,8 @@ run_version() {
   mkdir -p "$result_dir"
 
   if z3_path=$(local_z3_for_version "$version"); then
-    [ -x "$z3_path" ] || {
-      write_result "$result_json" "$version" "error" "$z3_path" "" "setup" "configured local Z3 is not executable"
+    [ -f "$z3_path" ] && [ -x "$z3_path" ] || {
+      write_result "$result_json" "$version" "error" "$z3_path" "" "setup" "configured local Z3 is not an executable file"
       return 0
     }
   elif ! z3_path=$(download_z3 "$version" 2>"$result_dir/download.log"); then
@@ -412,7 +414,7 @@ EOF
       > "$result_dir/selftest.stdout" \
       2> "$result_dir/selftest.stderr" || selftest_rc=$?
   if [ "$selftest_rc" -ne 0 ]; then
-    if [ "$selftest_rc" -ne 1 ]; then
+    if [ "$selftest_rc" -ne 1 ] || ! grep -Fxq "SELFTEST FAILED" "$result_dir/selftest.stdout"; then
       detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
       write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
         "selftest-setup" "run_selftest.sh exited $selftest_rc: $detail"

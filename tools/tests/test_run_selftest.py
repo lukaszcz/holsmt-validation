@@ -226,15 +226,33 @@ class SelftestRunnerTests(unittest.TestCase):
         self.assertIn("discovered z3", output)
         self.assertIn("discovered cvc5", output)
 
-    def test_shard_count_is_decimal(self) -> None:
+    def test_resource_bounds_are_decimal(self) -> None:
         self.executable(
             "hol", 'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
             '"$HOL4_SELFTEST_SHARD"',
         )
-        result = self.run_selftest("--no-build", "--shards", "08")
+        result = self.run_selftest(
+            "--no-build", "--shards", "08", "--maxheap", "02800",
+            "--jobs", "01", "--rss-limit-mb", "09500",
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("8 shards, 1 concurrent, --maxheap 2800 MB, RSS budget 9500 MB", result.stdout)
         for shard in range(8):
             self.assertIn(f"\n{shard}/8\n", (self.root / f"out/shard-{shard}.stdout").read_text())
+
+    def test_invalid_resource_bounds_fail_before_shards(self) -> None:
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        for flag, value in (("--maxheap", "0"), ("--maxheap", "4G"),
+                            ("--jobs", "invalid"), ("--rss-limit-mb", "invalid")):
+            with self.subTest(flag=flag, value=value):
+                result = self.run_selftest("--no-build", flag, value)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("positive decimal integer", result.stderr)
+                self.assertFalse((self.root / "actually-ran").exists())
 
     def test_full_gate_keeps_bare_z3_callable(self) -> None:
         tools = self.root / "validation/tools"
@@ -402,13 +420,17 @@ class SelftestRunnerTests(unittest.TestCase):
         finally:
             os.close(fd)
 
-    def run_local_version_verifier(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_local_version_verifier(
+        self, *args: str, z3_path: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         self.executable("z3-verifier", 'printf "Z3 version 4.15.3\\n"')
+        if z3_path is None:
+            z3_path = str(self.root / "bin/z3-verifier")
         self.executable("python3", ":")
         self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
         return subprocess.run(
             [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
-             "--z3", f"4.15.3:{self.root / 'bin/z3-verifier'}",
+             "--z3", f"4.15.3:{z3_path}",
              "--shards", "1", "--jobs", "1", "--out-dir", str(self.root / "matrix"),
              *args], cwd=self.root, env=self.env, text=True, capture_output=True,
             check=False,
@@ -434,6 +456,17 @@ class SelftestRunnerTests(unittest.TestCase):
                     self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
         finally:
             os.close(fd)
+        for maxheap in ("0", "4G"):
+            with self.subTest(maxheap=maxheap):
+                self.env["MAXHEAP"] = maxheap
+                result = self.run_local_version_verifier()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads((result_dir / "result.json").read_text())
+                self.assertEqual(report["status"], "error")
+                self.assertNotIn("foreign report", report["detail"])
+                self.assertIn("maxheap must be a positive decimal integer", report["detail"])
+                self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
+        self.env.pop("MAXHEAP", None)
         for message, status in (("CSDP not found", "blocked"), ("failed on term", "fail")):
             with self.subTest(status=status):
                 self.env["FIXTURE_SHARD_ERROR"] = message
@@ -447,6 +480,16 @@ class SelftestRunnerTests(unittest.TestCase):
                 report = json.loads((result_dir / "result.json").read_text())
                 self.assertEqual(report["status"], status)
                 self.assertIn(message, report["detail"])
+
+    def test_version_verifier_rejects_non_file_override(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        for name in ("", str(self.root), "bin"):
+            with self.subTest(path=name):
+                result = self.run_local_version_verifier(z3_path=name)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads((self.root / "matrix/results/4.15.3/result.json").read_text())
+                self.assertEqual(report["status"], "error")
+                self.assertEqual(report["failed_phase"], "setup")
 
     def test_version_verifier_rejects_duplicate_versions(self) -> None:
         marker = self.root / "first-shard-failed"
