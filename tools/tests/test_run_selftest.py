@@ -515,6 +515,54 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertEqual(report["status"], "error")
                 self.assertEqual(report["failed_phase"], "setup")
 
+    def test_version_verifier_rejects_malformed_or_duplicate_mapping(self) -> None:
+        self.executable("Holmake", 'touch "$HOLSMT_ROOT/actually-built"')
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        for mapping, message in (
+            ("4.15.3", "invalid --z3 mapping"),
+            ("4.15.3/:bin/z3-verifier", "invalid --z3 mapping"),
+            ("4.15.3:bin/z3-other", "duplicate --z3 mapping"),
+        ):
+            with self.subTest(mapping=mapping):
+                result = self.run_local_version_verifier("--z3", mapping)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.root / "actually-built").exists())
+                self.assertFalse((self.root / "matrix/report.json").exists())
+
+    def test_version_verifier_launcher_failure_keeps_other_version_results(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        self.executable("z3-4.14.1", 'printf "Z3 version 4.14.1\\n"')
+        self.executable("z3-4.13.0", 'printf "Z3 version 4.13.0\\n"')
+        unavailable_tmp = self.root / "not-a-directory"
+        unavailable_tmp.touch()
+        unrepresentable_tmp = self.root / "colon: path"
+        unrepresentable_tmp.mkdir()
+        report_path = self.root / "matrix/report.json"
+        report_path.parent.mkdir()
+        with tempfile.TemporaryDirectory(prefix="holsmt-z3-") as solver_dir:
+            plain_z3 = Path(solver_dir) / "z3"
+            plain_z3.symlink_to(self.root / "bin/z3-4.14.1")
+            for tmpdir in (unavailable_tmp, unrepresentable_tmp):
+                with self.subTest(tmpdir=tmpdir):
+                    self.env["TMPDIR"] = str(tmpdir)
+                    report_path.write_text("stale report\n")
+                    result = self.run_local_version_verifier(
+                        "--versions", "4.15.3,4.14.1,4.13.0",
+                        "--z3", f"4.14.1:{plain_z3}",
+                        "--z3", "4.13.0:bin/z3-4.13.0",
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    rows = json.loads(report_path.read_text())["versions"]
+                    self.assertEqual([row["version"] for row in rows],
+                                     ["4.15.3", "4.14.1", "4.13.0"])
+                    self.assertEqual(rows[1]["status"], "pass")
+                    for failed in (rows[0], rows[2]):
+                        self.assertEqual(failed["status"], "error")
+                        self.assertEqual(failed["failed_phase"], "nonlinear-replay-setup")
+                        self.assertIn("cannot prepare Z3 executable", failed["detail"])
+        self.assertEqual(list(unrepresentable_tmp.iterdir()), [])
+
     def test_version_verifier_uses_own_shard_diagnostics(self) -> None:
         tools = self.root / "validation/tools"
         tools.mkdir(parents=True)

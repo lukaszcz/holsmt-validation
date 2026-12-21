@@ -58,15 +58,18 @@ prepare_solver_executable() {
   # actual executable filename. Launch the exact file via a safe pathname.
   if [[ "$executable" == *[!a-zA-Z0-9_./+:-]* ]]; then
     if [ -z "$solver_launcher_dir" ]; then
-      solver_launcher_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/holsmt-solvers.XXXXXXXX") || return 1
-      trap 'rm -rf -- "$solver_launcher_dir"' EXIT
-      if [[ "$solver_launcher_dir" == *[!a-zA-Z0-9_./+:-]* ]]; then
-        if [[ "$solver_launcher_dir" == *:* ]]; then
-          printf 'Cannot add solver launcher directory to PATH: %s\n' "$solver_launcher_dir" >&2
+      local new_dir
+      new_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/holsmt-solvers.XXXXXXXX") || return 1
+      if [[ "$new_dir" == *[!a-zA-Z0-9_./+:-]* ]]; then
+        if [[ "$new_dir" == *:* ]]; then
+          printf 'Cannot add solver launcher directory to PATH: %s\n' "$new_dir" >&2
+          rmdir -- "$new_dir"
           return 1
         fi
-        export PATH="$solver_launcher_dir:$PATH"
+        export PATH="$new_dir:$PATH"
       fi
+      solver_launcher_dir=$new_dir
+      trap 'rm -rf -- "$solver_launcher_dir"' EXIT
     fi
     local launcher="$solver_launcher_dir/${solver_launcher_dir##*/}-$variable"
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$executable" > "$launcher" || return 1

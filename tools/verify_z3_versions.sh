@@ -19,7 +19,7 @@ download_dir=""
 timeout_seconds=1800
 shards=${SHARDS:-8}
 jobs=${JOBS:-4}
-declare -a local_z3s=()
+declare -a z3_mappings=()
 
 usage() {
   cat <<'EOF'
@@ -76,7 +76,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --z3)
       [ "$#" -ge 2 ] || die "--z3 requires VERSION:PATH"
-      local_z3s+=("$2")
+      z3_mappings+=("$2")
       shift 2
       ;;
     --out-dir)
@@ -121,6 +121,14 @@ for version in "${versions[@]}"; do
   [ "${seen_versions[$version]+x}" != x ] || die "duplicate Z3 version: $version"
   seen_versions[$version]=1
 done
+declare -A local_z3s=()
+for mapping in "${z3_mappings[@]}"; do
+  version=${mapping%%:*}
+  [[ "$mapping" == *:* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    die "invalid --z3 mapping: $mapping (expected VERSION:PATH)"
+  [ "${local_z3s[$version]+x}" != x ] || die "duplicate --z3 mapping for $version"
+  local_z3s[$version]=${mapping#*:}
+done
 
 caller_dir=$PWD
 anchor_solver_path
@@ -151,22 +159,6 @@ mkdir -p -- "$out_dir"
 exec {matrix_lock}>> "$out_dir/.holsmt-z3-matrix.lock"
 flock -n "$matrix_lock" || die "cannot acquire exclusive matrix output directory lock: $out_dir"
 mkdir -p "$download_dir" "$results_dir"
-
-local_z3_for_version() {
-  local version=$1 entry entry_version entry_path
-  for entry in "${local_z3s[@]}"; do
-    entry_version=${entry%%:*}
-    entry_path=${entry#*:}
-    if [ "$entry_version" = "$version" ]; then
-      if [ -n "$entry_path" ] && [[ "$entry_path" != /* ]]; then
-        entry_path="$caller_dir/$entry_path"
-      fi
-      printf '%s\n' "$entry_path"
-      return 0
-    fi
-  done
-  return 1
-}
 
 candidate_assets() {
   local version=$1 machine
@@ -268,7 +260,11 @@ run_version() {
   result_json="$result_dir/result.json"
   mkdir -p "$result_dir"
 
-  if z3_path=$(local_z3_for_version "$version"); then
+  if [ "${local_z3s[$version]+x}" = x ]; then
+    z3_path=${local_z3s[$version]}
+    if [ -n "$z3_path" ] && [[ "$z3_path" != /* ]]; then
+      z3_path="$caller_dir/$z3_path"
+    fi
     [ -f "$z3_path" ] && [ -x "$z3_path" ] || {
       write_result "$result_json" "$version" "error" "$z3_path" "" "setup" "configured local Z3 is not an executable file"
       return 0
@@ -393,7 +389,11 @@ val _ = OS.Process.exit
      OS.Process.failure);
 EOF
   local HOL4_Z3_EXECUTABLE="$z3_path"
-  prepare_solver_executable HOL4_Z3_EXECUTABLE || die "cannot prepare Z3 executable: $z3_path"
+  if ! prepare_solver_executable HOL4_Z3_EXECUTABLE; then
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "nonlinear-replay-setup" "cannot prepare Z3 executable: $z3_path"
+    return 0
+  fi
   {
     (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
       ../../bin/hol < "$replay_smoke_script") || replay_rc=$?
