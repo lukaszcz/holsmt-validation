@@ -16,14 +16,16 @@ By default it tests the representative supported Z3 releases:
 
 The tool downloads compatible official release binaries when available, runs
 the minimal proof-corpus gate, runs a checked nonlinear replay smoke test, runs
-the full `src/HolSmt/selftest.exe`, and writes:
+the full sharded `src/HolSmt/tests/selftest.sml` suite through
+`tools/run_selftest.sh`, and writes:
 
 ```text
 .holsmt-z3-version-matrix/report.json
 ```
 
 Use `--z3 VERSION:PATH` for a locally installed Z3, for example when GitHub
-does not provide a Linux binary for the host architecture:
+does not provide a Linux binary for the host architecture. The executable must
+report the requested release when invoked with `-version`:
 
 ```sh
 tools/verify_z3_versions.sh \
@@ -63,7 +65,7 @@ forms are not part of the checked datatype proof-replay matrix.
 ```text
 Datatype th-lemma parser/replay     required by record_z3_proof_corpus.py
 Datatype symbolic proof shapes      required for Z3 4.11.2 corpus recordings
-Datatype native selftests           required by src/HolSmt/selftest.exe
+Datatype native selftests           required by src/HolSmt/tests/selftest.sml
 ```
 
 On 2026-06-30 and 2026-07-01, the following source-built Z3 versions were

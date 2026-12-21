@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+unset CDPATH
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-validation_root=$(cd "$script_dir/.." && pwd)
-repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
+script_path=$(realpath -e -- "${BASH_SOURCE[0]}")
+script_dir=$(dirname -- "$script_path")
+source "$script_dir/solver_env.sh"
+validation_root=$(cd -P -- "$script_dir/.." && pwd -P)
+repo_root=$(cd -P -- "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd -P)
+export HOLSMT_ROOT="$repo_root"
 out_dir="$validation_root/.holsmt-ci"
 include_docker=false
 clean_first=true
@@ -26,8 +30,10 @@ Options:
   --include-docker   Also run the Docker selftest matrix from src/HolSmt/README
   -h, --help         Show this help
 
-If HOL4_Z3_EXECUTABLE is unset or names a command without a slash, the script
-resolves z3 from PATH and exports HOL4_Z3_EXECUTABLE before running any tests.
+The full gate requires Z3 for its proof and conformance phases. It uses
+HOL4_Z3_EXECUTABLE, or Z3 if the primary setting is unset. An empty or absent
+selection defaults to z3 on PATH, including for the sharded selftest step.
+Use tools/run_selftest.sh directly to run with Z3 disabled.
 EOF
 }
 
@@ -37,46 +43,23 @@ die() {
 }
 
 is_supported_z3_version() {
-  local output=$1
-  local major minor patch
-
-  if [[ "$output" =~ Z3[[:space:]]version[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-    major=${BASH_REMATCH[1]}
-    minor=${BASH_REMATCH[2]}
-    patch=${BASH_REMATCH[3]}
-
-    case "$major.$minor.$patch" in
-      4.11.2|4.12.4|4.13.0|4.14.1|4.15.3) return 0 ;;
-    esac
-  fi
-
-  return 1
-}
-
-z3_version_number() {
-  local output=$1
-  if [[ "$output" =~ Z3[[:space:]]version[[:space:]]([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-    return 0
-  fi
-  return 1
+  local version
+  version=$(z3_version_number "$1") || return 1
+  case "$version" in
+    4.11.2|4.12.4|4.13.0|4.14.1|4.15.3) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 resolve_executable() {
   local name=$1
   local value=$2
-  local resolved
-
-  if [[ "$value" == */* ]]; then
-    [ -x "$value" ] || die "$name is not executable: $value"
-    printf '%s\n' "$value"
-    return 0
+  if [[ "$value" != */* ]]; then
+    value=$(type -P -- "$value") || die "$name is not on PATH"
   fi
-
-  resolved=$(command -v "$value" || true)
-  [ -n "$resolved" ] || die "$name is not on PATH or executable: $value"
-  [ -x "$resolved" ] || die "$name resolved to a non-executable path: $resolved"
-  printf '%s\n' "$resolved"
+  [[ "$value" = /* ]] || value="$PWD/$value"
+  [ -f "$value" ] && [ -x "$value" ] || die "$name is not executable: $value"
+  printf '%s\n' "$value"
 }
 
 discover_z3_versions() {
@@ -96,7 +79,9 @@ discover_z3_versions() {
   detected_z3_matrix_versions=()
   z3_matrix_args=()
 
-  add_z3_search_dir "$HOME/.local/bin"
+  if [ -n "${HOME:-}" ]; then
+    add_z3_search_dir "$HOME/.local/bin"
+  fi
   IFS=: read -r -a path_dirs <<< "${PATH:-}"
   for path_dir in "${path_dirs[@]}"; do
     add_z3_search_dir "$path_dir"
@@ -105,12 +90,12 @@ discover_z3_versions() {
   for search_dir in "${search_dirs[@]}"; do
     while IFS= read -r candidate; do
       candidates+=("$candidate")
-    done < <(find "$search_dir" -maxdepth 1 -type f -executable \
+    done < <(find -H "$search_dir" -maxdepth 1 -xtype f -executable \
       -name 'z3-[0-9]*' | sort)
   done
 
   for candidate in "${candidates[@]}"; do
-    output=$("$candidate" -version 2>&1 || true)
+    output=$("$candidate" -version 2>&1) || continue
     version=$(z3_version_number "$output" || true)
     [ -n "$version" ] || continue
     is_supported_z3_version "$output" || continue
@@ -151,20 +136,32 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+[ -x "$repo_root/bin/Holmake" ] || die "bin/Holmake is missing or not executable; build HOL first"
+[ -x "$repo_root/bin/hol" ] || die "bin/hol is missing or not executable; build HOL first"
+
+anchor_solver_path
+use_legacy_solver_settings
+export HOL4_Z3_EXECUTABLE="${HOL4_Z3_EXECUTABLE:-z3}"
+z3_path=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
+for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+  prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
+done
+for solver_var in HOL4_CVC5_EXECUTABLE "${!HOLSMT_Z3_@}"; do
+  value=${!solver_var-}
+  case "$value" in
+    ""|/*) ;;
+    */*) export "$solver_var=$PWD/$value" ;;
+    *) if resolved=$(type -P -- "$value"); then export "$solver_var=$resolved"; fi ;;
+  esac
+done
+[[ "$out_dir" = /* ]] || out_dir="$PWD/$out_dir"
+if [ -n "${OUT_DIR:-}" ] && [[ "$OUT_DIR" != /* ]]; then
+  export OUT_DIR="$PWD/$OUT_DIR"
+fi
 cd "$repo_root"
 
-[ -x bin/Holmake ] || die "bin/Holmake is missing or not executable; build HOL first"
-[ -x bin/hol ] || die "bin/hol is missing or not executable; build HOL first"
-
-if [ -n "${HOL4_Z3_EXECUTABLE:-}" ]; then
-  HOL4_Z3_EXECUTABLE=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
-  export HOL4_Z3_EXECUTABLE
-else
-  HOL4_Z3_EXECUTABLE=$(resolve_executable z3 z3)
-  export HOL4_Z3_EXECUTABLE
-fi
-
-z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1 || true)
+z3_version_output=$("$HOL4_Z3_EXECUTABLE" -version 2>&1) ||
+  die "Z3 version probe failed: ${z3_version_output:-unknown}"
 z3_version=$(z3_version_number "$z3_version_output" || true)
 if ! is_supported_z3_version "$z3_version_output"; then
   if "$allow_unsupported_z3"; then
@@ -256,10 +253,14 @@ printf 'Using %s\n' "$z3_version_output"
 if "$clean_first"; then
   run "Clean HolSmt generated targets" \
     bin/Holmake -C src/HolSmt cleanAll
+  run "Clean HolSmt selftest generated targets" \
+    bin/Holmake -C src/HolSmt/tests cleanAll
 fi
 
 run "Build HolSmt test binaries and conformance drivers" \
   bin/Holmake -C src/HolSmt
+run "Build HolSmt selftest" \
+  bin/Holmake -C src/HolSmt/tests selftest.exe
 
 run "Build real SOS/CSDP selftest" \
   bin/Holmake -C src/real selftest_sos.exe
@@ -268,7 +269,7 @@ run "Build real SOS/CSDP selftest" \
 # A single unsharded run reaches >200 GB RSS and is OOM-killed on a
 # memory-capped runner (masquerading as a skipped/failed verification), so
 # the whole-suite ./selftest.exe is never run here.  --no-build: the build
-# step above already produced smtheap + selftest.exe.
+# steps above already produced smtreplayheap + tests/selftest.exe.
 run "Run HolSmt SML selftest (sharded)" \
   "$script_dir/run_selftest.sh" --no-build
 
@@ -284,6 +285,7 @@ run "Run HolSmt Python tool unit tests" \
     tools.tests.test_generate_smtlib_coverage \
     tools.tests.test_record_z3_proof_corpus \
     tools.tests.test_run_conformance_suite \
+    tools.tests.test_run_selftest \
     tools.tests.test_z3_version_contract
 
 coverage_json="$script_dir/coverage/smtlib_coverage.json"
@@ -342,7 +344,7 @@ run "Run live Z3 proof rule gate" \
 run "Run full Z3 verifier for configured executable" \
   "$script_dir/verify_z3_versions.sh" \
     --versions "$z3_version" \
-    --z3 "$z3_version:$HOL4_Z3_EXECUTABLE" \
+    --z3 "$z3_version:$z3_path" \
     --out-dir "$out_dir/z3-version-current"
 
 run "Run HOL typecheck driver conformance" \
@@ -388,6 +390,14 @@ else
 fi
 
 if "$include_docker"; then
+  docker_selftest_args=(
+    --rm
+    --mount "type=bind,src=$validation_root,dst=/ML/HOL/validation,readonly"
+    -e HOLSMT_VALIDATION_DIR=/ML/HOL/validation
+    -e HOLSMT_ROOT=/ML/HOL
+    -e OUT_DIR=/tmp/holsmt-selftest-shards
+  )
+
   run "Build no-solver Docker image" \
     docker buildx build \
       --load \
@@ -397,12 +407,12 @@ if "$include_docker"; then
       -f developers/docker-ci/Dockerfile .
 
   run "Run no-solver Docker selftest" \
-    docker run --rm \
+    docker run "${docker_selftest_args[@]}" \
       -e HOL4_Z3_EXECUTABLE= \
       -e HOL4_CVC_EXECUTABLE= \
       -e HOL4_YICES_EXECUTABLE= \
       holsmt-nosolver:ci \
-      sh -lc 'src/HolSmt/selftest.exe'
+      sh -lc '"$HOLSMT_VALIDATION_DIR/tools/run_selftest.sh" --keep-going'
 
   for z3_version in 4.12.4 4.13.0; do
     run "Build Docker image for Z3 $z3_version" \
@@ -411,12 +421,14 @@ if "$include_docker"; then
         --tag "holsmt-z3:$z3_version" \
         --build-arg SML=poly \
         --build-arg "Z3_VERSION=$z3_version" \
+        --build-arg CSDP_VERSION=1 \
         --build-arg 'BUILDOPTS=--no-cache --expk -j4' \
         -f developers/docker-ci/Dockerfile .
 
     run "Run Docker selftest for Z3 $z3_version" \
-      docker run --rm "holsmt-z3:$z3_version" \
-        sh -lc '"$HOL4_Z3_EXECUTABLE" -version && src/HolSmt/selftest.exe'
+      docker run "${docker_selftest_args[@]}" "holsmt-z3:$z3_version" \
+        sh -lc '"$HOL4_Z3_EXECUTABLE" -version &&
+          "$HOLSMT_VALIDATION_DIR/tools/run_selftest.sh" --keep-going'
   done
 fi
 

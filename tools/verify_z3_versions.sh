@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+unset CDPATH
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-validation_root=$(cd "$script_dir/.." && pwd)
-repo_root=$(cd "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd)
+script_path=$(realpath -e -- "${BASH_SOURCE[0]}")
+script_dir=$(dirname -- "$script_path")
+source "$script_dir/solver_env.sh"
+validation_root=$(cd -P -- "$script_dir/.." && pwd -P)
+repo_root=$(cd -P -- "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd -P)
+export HOLSMT_ROOT="$repo_root"
 
 versions=(4.11.2 4.12.4 4.13.0 4.14.1 4.15.3)
 out_dir="$validation_root/.holsmt-z3-version-matrix"
@@ -15,7 +19,7 @@ download_dir=""
 timeout_seconds=1800
 shards=${SHARDS:-8}
 jobs=${JOBS:-4}
-declare -a local_z3s=()
+declare -a z3_mappings=()
 
 usage() {
   cat <<'EOF'
@@ -31,13 +35,13 @@ Options:
                         Only Z3 4.x is supported; legacy 2.x is not.
   --z3 VERSION:PATH     Use an existing local Z3 executable for VERSION.
                         Repeatable; useful when GitHub has no binary for the
-                        local architecture.
+                        local architecture. VERSION must be requested.
   --out-dir DIR         Output directory
                         (default: validation checkout/.holsmt-z3-version-matrix)
   --download-dir DIR    Download/cache directory (default: OUT_DIR/downloads)
-  --timeout SECONDS     Per-shard selftest timeout (default: 1800)
+  --timeout SECONDS     Per-shard timeout, positive integer seconds (default: 1800)
   --shards N            Selftest shards per version (default: 8; env SHARDS)
-  --jobs J              Concurrent shards (default: 4; env JOBS)
+  --jobs J              Concurrent shards, or auto (default: 4; env JOBS)
   -h, --help            Show this help
 
 The report is written to OUT_DIR/report.json. Per-version stdout/stderr,
@@ -60,7 +64,7 @@ json_string() {
 }
 
 split_versions() {
-  tr ',:' '  ' <<<"$1"
+  tr ',:\n' '   ' <<<"$1"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -72,7 +76,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --z3)
       [ "$#" -ge 2 ] || die "--z3 requires VERSION:PATH"
-      local_z3s+=("$2")
+      z3_mappings+=("$2")
       shift 2
       ;;
     --out-dir)
@@ -109,7 +113,39 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+timeout_seconds=$(positive_decimal timeout "$timeout_seconds") || exit 1
+shards=$(positive_decimal shards "$shards") || exit 1
+if [ "$jobs" != auto ]; then
+  jobs=$(positive_decimal jobs "$jobs") || exit 1
+fi
+[ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
+declare -A seen_versions=()
+for version in "${versions[@]}"; do
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid Z3 version: $version"
+  [ "${seen_versions[$version]+x}" != x ] || die "duplicate Z3 version: $version"
+  seen_versions[$version]=1
+done
+declare -A local_z3s=()
+for mapping in "${z3_mappings[@]}"; do
+  version=${mapping%%:*}
+  [[ "$mapping" == *:* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    die "invalid --z3 mapping: $mapping (expected VERSION:PATH)"
+  [ "${local_z3s[$version]+x}" != x ] || die "duplicate --z3 mapping for $version"
+  [ "${seen_versions[$version]+x}" = x ] || die "--z3 mapping is not requested: $version"
+  local_z3s[$version]=${mapping#*:}
+done
 
+caller_dir=$PWD
+anchor_solver_path
+export HOL4_CVC_EXECUTABLE=
+use_legacy_solver_settings
+for solver_var in HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+  prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
+done
+[[ "$out_dir" = /* ]] || out_dir="$caller_dir/$out_dir"
+if [ -n "$download_dir" ] && [[ "$download_dir" != /* ]]; then
+  download_dir="$caller_dir/$download_dir"
+fi
 cd "$repo_root"
 
 need_cmd curl
@@ -118,26 +154,17 @@ need_cmd tar
 need_cmd unzip
 need_cmd timeout
 need_cmd python3
+need_cmd flock
 
 [ -x bin/Holmake ] || die "bin/Holmake is missing or not executable; build HOL first"
 [ -x bin/hol ] || die "bin/hol is missing or not executable; build HOL first"
 
 download_dir=${download_dir:-"$out_dir/downloads"}
 results_dir="$out_dir/results"
+mkdir -p -- "$out_dir"
+exec {matrix_lock}>> "$out_dir/.holsmt-z3-matrix.lock"
+flock -n "$matrix_lock" || die "cannot acquire exclusive matrix output directory lock: $out_dir"
 mkdir -p "$download_dir" "$results_dir"
-
-local_z3_for_version() {
-  local version=$1 entry entry_version entry_path
-  for entry in "${local_z3s[@]}"; do
-    entry_version=${entry%%:*}
-    entry_path=${entry#*:}
-    if [ "$entry_version" = "$version" ]; then
-      printf '%s\n' "$entry_path"
-      return 0
-    fi
-  done
-  return 1
-}
 
 candidate_assets() {
   local version=$1 machine
@@ -165,32 +192,31 @@ candidate_assets() {
   esac
 }
 
-find_extracted_z3() {
+find_z3_candidates() {
   local dir=$1
-  find "$dir" -path '*/bin/z3' -type f -perm -u+x | sort | head -n 1
+  find -H "$dir" -path '*/bin/z3' -xtype f -executable -print0 2>/dev/null | sort -z
 }
 
 is_usable_z3() {
-  local z3_path=$1
-  "$z3_path" -version >/dev/null 2>&1
+  local z3_path=$1 expected_version=$2 output
+  output=$("$z3_path" -version 2>&1) || return 1
+  [ "$(z3_version_number "$output")" = "$expected_version" ]
 }
 
 download_z3() {
-  local version=$1 version_dir zip asset url z3_path
+  local version=$1 version_dir zip asset url z3_path download_lock
   version_dir="$download_dir/z3-$version"
-  for z3_path in $(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x 2>/dev/null | sort); do
-    if is_usable_z3 "$z3_path"; then
+  mkdir -p -- "$version_dir" || return 1
+  exec {download_lock}>> "$version_dir/.holsmt-z3-download.lock" || return 1
+  flock "$download_lock" || return 1
+  while IFS= read -r -d '' z3_path; do
+    if is_usable_z3 "$z3_path" "$version"; then
       printf '%s\n' "$z3_path"
       return 0
     fi
-  done
-
-  z3_path=$(find_extracted_z3 "$version_dir" 2>/dev/null || true)
-  if [ -n "$z3_path" ]; then
     printf 'Ignoring unusable cached Z3 binary: %s\n' "$z3_path" >&2
-  fi
+  done < <(find_z3_candidates "$version_dir")
 
-  mkdir -p "$version_dir"
   while IFS= read -r asset; do
     [ -n "$asset" ] || continue
     url="https://github.com/Z3Prover/z3/releases/download/z3-${version}/${asset}"
@@ -198,13 +224,13 @@ download_z3() {
     printf 'Trying %s\n' "$url" >&2
     if curl -fL --retry 3 --connect-timeout 20 -o "$zip" "$url"; then
       unzip -q -o "$zip" -d "$version_dir"
-      for z3_path in $(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x 2>/dev/null | sort); do
-        if is_usable_z3 "$z3_path"; then
+      while IFS= read -r -d '' z3_path; do
+        if is_usable_z3 "$z3_path" "$version"; then
           printf '%s\n' "$z3_path"
           return 0
         fi
         printf 'Ignoring unusable downloaded Z3 binary: %s\n' "$z3_path" >&2
-      done
+      done < <(find_z3_candidates "$version_dir")
     fi
   done < <(candidate_assets "$version" || true)
 
@@ -234,14 +260,19 @@ write_result() {
 
 run_version() {
   local version=$1 result_dir result_json z3_path z3_output phase detail
+  local selftest_rc=0 z3_probe_rc=0 replay_rc=0
   local -a z3_opts
   result_dir="$results_dir/$version"
   result_json="$result_dir/result.json"
   mkdir -p "$result_dir"
 
-  if z3_path=$(local_z3_for_version "$version"); then
-    [ -x "$z3_path" ] || {
-      write_result "$result_json" "$version" "error" "$z3_path" "" "setup" "configured local Z3 is not executable"
+  if [ "${local_z3s[$version]+x}" = x ]; then
+    z3_path=${local_z3s[$version]}
+    if [ -n "$z3_path" ] && [[ "$z3_path" != /* ]]; then
+      z3_path="$caller_dir/$z3_path"
+    fi
+    [ -f "$z3_path" ] && [ -x "$z3_path" ] || {
+      write_result "$result_json" "$version" "error" "$z3_path" "" "setup" "configured local Z3 is not an executable file"
       return 0
     }
   elif ! z3_path=$(download_z3 "$version" 2>"$result_dir/download.log"); then
@@ -249,8 +280,13 @@ run_version() {
     return 0
   fi
 
-  z3_output=$("$z3_path" -version 2>&1 || true)
+  z3_output=$("$z3_path" -version 2>&1) || z3_probe_rc=$?
   printf '%s\n' "$z3_output" > "$result_dir/z3-version.txt"
+  if [ "$z3_probe_rc" -ne 0 ] || [ "$(z3_version_number "$z3_output")" != "$version" ]; then
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "setup" "Z3 version probe did not confirm requested release $version"
+    return 0
+  fi
 
   # Only Z3 4.x is supported; legacy 2.x (PROOF_MODE) has been removed.
   case "$version" in
@@ -358,14 +394,24 @@ val _ = OS.Process.exit
    else
      OS.Process.failure);
 EOF
-  replay_smoke_script=$(cd "$(dirname "$replay_smoke_script")" && pwd)/$(basename "$replay_smoke_script")
-  if ! (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$z3_path" \
-      ../../bin/hol < "$replay_smoke_script") \
-      > "$result_dir/nonlinear-replay.stdout" \
-      2> "$result_dir/nonlinear-replay.stderr"; then
+  local HOL4_Z3_EXECUTABLE="$z3_path"
+  if ! prepare_solver_executable HOL4_Z3_EXECUTABLE; then
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "nonlinear-replay-setup" "cannot prepare Z3 executable: $z3_path"
+    return 0
+  fi
+  {
+    (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
+      ../../bin/hol < "$replay_smoke_script") || replay_rc=$?
+  } > "$result_dir/nonlinear-replay.stdout" 2> "$result_dir/nonlinear-replay.stderr" || {
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "nonlinear-replay-setup" "cannot open nonlinear replay output logs"
+    return 0
+  }
+  if [ "$replay_rc" -ne 0 ]; then
     detail=$(tail -n 80 "$result_dir/nonlinear-replay.stderr" \
       "$result_dir/nonlinear-replay.stdout" 2>/dev/null)
-    if grep -q "CSDP not found" "$result_dir/nonlinear-replay.stdout" \
+    if grep -Eq 'CSDP (executable )?not found' "$result_dir/nonlinear-replay.stdout" \
         "$result_dir/nonlinear-replay.stderr"; then
       write_result "$result_json" "$version" "blocked" "$z3_path" "$z3_output" \
         "nonlinear-replay-dependency" "$detail"
@@ -380,19 +426,26 @@ EOF
   # a single long-lived run cannot exhaust memory and be OOM-killed (which
   # would masquerade as a skipped verification).  The driver returns nonzero
   # if any shard fails or times out.
-  if ! env HOL4_Z3_EXECUTABLE="$z3_path" HOL4_CVC_EXECUTABLE= \
+  {
+    env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
       SHARD_TIMEOUT="$timeout_seconds" \
-      "$script_dir/run_selftest.sh" --no-build \
-        --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" \
-      > "$result_dir/selftest.stdout" \
-      2> "$result_dir/selftest.stderr"; then
+      "$script_dir/run_selftest.sh" --no-build --full-failure-output \
+        --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" || selftest_rc=$?
+  } > "$result_dir/selftest.stdout" 2> "$result_dir/selftest.stderr" || {
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "selftest-setup" "cannot open selftest output logs"
+    return 0
+  }
+  if [ "$selftest_rc" -ne 0 ]; then
+    if [ "$selftest_rc" -ne 1 ] || ! grep -Fxq "SELFTEST FAILED" "$result_dir/selftest.stdout"; then
+      detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
+      write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+        "selftest-setup" "run_selftest.sh exited $selftest_rc: $detail"
+      return 0
+    fi
     phase="selftest"
-    # Fold the per-shard output into the aggregate log so CSDP detection and
-    # the failure detail see the actual selftest output, not just the summary.
-    cat "$result_dir"/shards/shard-*.stdout >> "$result_dir/selftest.stdout" \
-      2>/dev/null || true
     detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
-    if grep -q "CSDP not found" "$result_dir/selftest.stdout" "$result_dir/selftest.stderr"; then
+    if grep -Eq 'CSDP (executable )?not found' "$result_dir/selftest.stdout" "$result_dir/selftest.stderr"; then
       write_result "$result_json" "$version" "blocked" "$z3_path" "$z3_output" \
         "selftest-dependency" "$detail"
     else
@@ -406,10 +459,13 @@ EOF
 
 printf 'Building HolSmt verification targets...\n'
 bin/Holmake --no-project -C src/HolSmt >/dev/null
+bin/Holmake --no-project -C src/HolSmt/tests selftest.exe >/dev/null
 
+result_files=()
 for version in "${versions[@]}"; do
   printf '\n==> Verifying Z3 %s\n' "$version"
   run_version "$version"
+  result_files+=("$results_dir/$version/result.json")
   jq -r '"Z3 \(.version): \(.status)" + (if .failed_phase then " (" + .failed_phase + ")" else "" end)' \
     "$results_dir/$version/result.json"
 done
@@ -420,7 +476,7 @@ jq -s \
   --arg host "$(uname -s)-$(uname -m)" \
   '{schema: $schema, generated_at_utc: $generated_at, host: $host,
     versions: .}' \
-  "$results_dir"/*/result.json > "$out_dir/report.json"
+  "${result_files[@]}" > "$out_dir/report.json"
 
 printf '\nWrote %s\n' "$out_dir/report.json"
 

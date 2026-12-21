@@ -38,6 +38,25 @@ and the `src/HolSmt/smtreplayheap` heap. Build them with
 `Holmake -C "$HOLSMT_ROOT/src/HolSmt" smtreplayheap typecheck_driver.uo z3_tac_driver.uo`.
 The heap preloads solver-neutral parsing and checked replay libraries;
 solver executable selection and version detection still happen at run time.
+
+The sharded functional selftest, `tools/run_selftest.sh`, expects the native
+HolSmt suite in `src/HolSmt/tests` and uses `src/HolSmt/smtreplayheap`.
+It builds the heap and test target incrementally, unless `--no-build` is given.
+Solver paths are resolved relative to the caller. If a solver filename needs a
+temporary launcher, the runner uses `TMPDIR` (default `/tmp`), which must permit
+execution.
+The standalone runner honors explicitly empty Z3 and cvc5 primary settings
+to disable their solver columns. The full gate,
+`tools/run_holsmt_tests.sh`, requires Z3 and defaults to `z3` on `PATH` when
+its Z3 selection is empty, including for the sharded selftest phase.
+The sharded runner uses `flock` on `.holsmt-selftest.lock` in its output
+directory, which remains after the run. Use a different output directory for
+each concurrent run.
+The Z3 version verifier similarly reserves its report directory using the
+retained `.holsmt-z3-matrix.lock` file. Its writable download cache has a
+retained `.holsmt-z3-download.lock` file per release directory to serialize
+cache selection and extraction across separate matrix runs.
+
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.
 Native conformance defaults to the newest installed release in the pinned Z3
