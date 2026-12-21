@@ -49,8 +49,9 @@ The standalone runner honors explicitly empty Z3 and cvc5 primary settings
 to disable their solver columns. The full gate,
 `tools/run_holsmt_tests.sh`, requires Z3 and defaults to `z3` on `PATH` when
 its Z3 selection is empty, including for the sharded selftest phase.
-The sharded runner uses `flock` to reserve its output directory for a single
-invocation. Use a different output directory for each concurrent run.
+The sharded runner uses `flock` on `.holsmt-selftest.lock` in its output
+directory, which remains after the run. Use a different output directory for
+each concurrent run.
 
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.

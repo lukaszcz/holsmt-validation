@@ -163,6 +163,14 @@ z3_path=$(resolve_executable HOL4_Z3_EXECUTABLE "$HOL4_Z3_EXECUTABLE")
 for solver_var in HOL4_Z3_EXECUTABLE HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
   prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
 done
+for solver_var in HOL4_CVC5_EXECUTABLE "${!HOLSMT_Z3_@}"; do
+  value=${!solver_var-}
+  case "$value" in
+    ""|/*) ;;
+    */*) export "$solver_var=$PWD/$value" ;;
+    *) if resolved=$(type -P -- "$value"); then export "$solver_var=$resolved"; fi ;;
+  esac
+done
 [[ "$out_dir" = /* ]] || out_dir="$PWD/$out_dir"
 if [ -n "${OUT_DIR:-}" ] && [[ "$OUT_DIR" != /* ]]; then
   export OUT_DIR="$PWD/$OUT_DIR"

@@ -171,7 +171,7 @@ done
 mkdir -p -- "$out_dir" || exit 2
 [[ "$out_dir" = /* ]] || out_dir="./$out_dir"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd -P) || exit 2
-exec {report_lock}< "$out_dir" || exit 2
+exec {report_lock}>> "$out_dir/.holsmt-selftest.lock" || exit 2
 if ! flock -n "$report_lock"; then
   printf 'Cannot acquire exclusive shard report directory lock: %s\n' "$out_dir" >&2
   exit 2

@@ -252,7 +252,12 @@ class SelftestRunnerTests(unittest.TestCase):
         )
         verifier.chmod(0o755)
         complete = tools / "run_complete_smtlib_conformance.sh"
-        complete.write_text("#!/bin/sh\nexit 0\n")
+        complete.write_text(
+            '#!/bin/sh\nset -eu\n'
+            '"$HOL4_CVC5_EXECUTABLE" --version\n'
+            'test -x "$HOLSMT_Z3_4_11_2"\n'
+            '"$HOLSMT_Z3_4_11_2" -version\n'
+        )
         complete.chmod(0o755)
         coverage = tools / "coverage"
         coverage.mkdir()
@@ -262,9 +267,11 @@ class SelftestRunnerTests(unittest.TestCase):
         sos.parent.mkdir()
         sos.write_text("#!/bin/sh\nexit 0\n")
         sos.chmod(0o755)
-        self.executable("python3", ":")
+        self.executable("python3", 'if [ "$1" = - ]; then exit 1; fi')
         self.executable("z3-probe", 'printf "Z3 version 4.15.3 - configured\\n"')
         self.executable("z3", 'printf "Z3 version 4.15.3 - default\\n"')
+        self.executable("cvc5-probe", 'printf "cvc5 version 1.3.4\\n"')
+        self.executable("versioned-z3", 'printf "Z3 version 4.11.2\\n"')
         (self.root / "bin/z3-4.15.3").symlink_to("z3-probe")
         self.executable(
             "hol",
@@ -280,6 +287,8 @@ class SelftestRunnerTests(unittest.TestCase):
             "PATH": "solver bin:/usr/bin:/bin",
             "SHARDS": "2", "JOBS": "1", "OUT_DIR": "out",
             "EXPECTED_GATE_OUT": str(caller / "gate reports"),
+            "HOL4_CVC5_EXECUTABLE": "./solver bin/cvc5-probe",
+            "HOLSMT_Z3_4_11_2": "./solver bin/versioned-z3",
         })
         self.env.pop("HOME", None)
         for preset in ("z3-probe", "./solver bin/z3-probe", "", None):
@@ -416,10 +425,10 @@ class SelftestRunnerTests(unittest.TestCase):
         self.executable(
             "hol",
             'touch "$HOLSMT_ROOT/actually-ran"\n'
-            'if flock -n "$HOLSMT_ROOT/out" true; then exit 1; fi\n'
+            'if flock -n "$HOLSMT_ROOT/out/.holsmt-selftest.lock" true; then exit 1; fi\n'
             'printf "Testing HolSmtLib\\nall tests successful\\n"',
         )
-        fd = os.open(out, os.O_RDONLY)
+        fd = os.open(out / ".holsmt-selftest.lock", os.O_WRONLY | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = self.run_selftest("--no-build")
