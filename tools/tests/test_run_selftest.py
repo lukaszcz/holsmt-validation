@@ -513,6 +513,23 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertEqual(report["status"], "error")
                 self.assertEqual(report["failed_phase"], "setup")
 
+    def test_z3_version_verifier_ignores_unused_cvc5_settings(self) -> None:
+        self.executable(
+            "hol",
+            'test "${HOL4_CVC_EXECUTABLE+x}" = x\n'
+            'test -z "$HOL4_CVC_EXECUTABLE"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        for variable in ("HOL4_CVC_EXECUTABLE", "CVC5"):
+            with self.subTest(variable=variable):
+                self.env.pop("HOL4_CVC_EXECUTABLE", None)
+                self.env.pop("CVC5", None)
+                self.env[variable] = str(self.root / "missing-cvc5")
+                result = self.run_local_version_verifier()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = json.loads((self.root / "matrix/results/4.15.3/result.json").read_text())
+                self.assertEqual(report["status"], "pass")
+
     def test_version_verifier_rejects_invalid_version_mapping(self) -> None:
         self.executable("Holmake", 'touch "$HOLSMT_ROOT/actually-built"')
         self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')

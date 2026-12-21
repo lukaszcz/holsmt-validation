@@ -137,8 +137,9 @@ done
 
 caller_dir=$PWD
 anchor_solver_path
+export HOL4_CVC_EXECUTABLE=
 use_legacy_solver_settings
-for solver_var in HOL4_CVC_EXECUTABLE HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
+for solver_var in HOL4_CSDP_EXECUTABLE HOL4_YICES_EXECUTABLE; do
   prepare_solver_executable "$solver_var" || die "cannot prepare $solver_var"
 done
 [[ "$out_dir" = /* ]] || out_dir="$caller_dir/$out_dir"
@@ -426,7 +427,7 @@ EOF
   # would masquerade as a skipped verification).  The driver returns nonzero
   # if any shard fails or times out.
   {
-    env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
+    env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
       SHARD_TIMEOUT="$timeout_seconds" \
       "$script_dir/run_selftest.sh" --no-build --full-failure-output \
         --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" || selftest_rc=$?
