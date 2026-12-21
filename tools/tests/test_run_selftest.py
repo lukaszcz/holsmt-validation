@@ -226,6 +226,32 @@ class SelftestRunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertFalse((self.root / "actually-ran").exists())
 
+    def test_unreadable_output_cannot_reuse_passing_reports(self) -> None:
+        out = self.root / "out"
+        out.mkdir()
+        (out / "shard-0.status").write_text("0\n")
+        (out / "shard-0.stdout").write_text(
+            "Testing HolSmtLib\nall tests successful\n"
+        )
+        for report in out.iterdir():
+            report.chmod(0o444)
+        self.executable(
+            "hol",
+            'touch "$HOLSMT_ROOT/actually-ran"\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        out.chmod(0o111)
+        try:
+            result = self.run_selftest("--no-build", "--shards", "1")
+            if os.access(out, os.R_OK | os.W_OK):
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((self.root / "actually-ran").exists())
+            else:
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse((self.root / "actually-ran").exists())
+        finally:
+            out.chmod(0o755)
+
 
 if __name__ == "__main__":
     unittest.main()
