@@ -260,7 +260,7 @@ write_result() {
 
 run_version() {
   local version=$1 result_dir result_json z3_path z3_output phase detail
-  local selftest_rc=0 z3_probe_rc=0
+  local selftest_rc=0 z3_probe_rc=0 replay_rc=0
   local -a z3_opts
   result_dir="$results_dir/$version"
   result_json="$result_dir/result.json"
@@ -392,10 +392,15 @@ val _ = OS.Process.exit
 EOF
   local HOL4_Z3_EXECUTABLE="$z3_path"
   prepare_solver_executable HOL4_Z3_EXECUTABLE || die "cannot prepare Z3 executable: $z3_path"
-  if ! (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
-      ../../bin/hol < "$replay_smoke_script") \
-      > "$result_dir/nonlinear-replay.stdout" \
-      2> "$result_dir/nonlinear-replay.stderr"; then
+  {
+    (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \
+      ../../bin/hol < "$replay_smoke_script") || replay_rc=$?
+  } > "$result_dir/nonlinear-replay.stdout" 2> "$result_dir/nonlinear-replay.stderr" || {
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "nonlinear-replay-setup" "cannot open nonlinear replay output logs"
+    return 0
+  }
+  if [ "$replay_rc" -ne 0 ]; then
     detail=$(tail -n 80 "$result_dir/nonlinear-replay.stderr" \
       "$result_dir/nonlinear-replay.stdout" 2>/dev/null)
     if grep -q "CSDP not found" "$result_dir/nonlinear-replay.stdout" \

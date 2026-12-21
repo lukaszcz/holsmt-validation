@@ -527,19 +527,37 @@ class SelftestRunnerTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "requires non-root file permissions")
     def test_version_verifier_unwritable_stdout_is_setup_error(self) -> None:
         self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
-        result_dir = self.root / "matrix/results/4.15.3"
-        result_dir.mkdir(parents=True)
-        stdout = result_dir / "selftest.stdout"
-        contents = "CSDP not found: stale report\nSELFTEST FAILED\n"
-        stdout.write_text(contents)
-        (result_dir / "selftest.stderr").write_text("")
-        stdout.chmod(0o444)
-        result = self.run_local_version_verifier()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        report = json.loads((result_dir / "result.json").read_text())
-        self.assertEqual(report["status"], "error")
-        self.assertNotIn("stale report", report["detail"])
-        self.assertEqual(stdout.read_text(), contents)
+        for phase in ("nonlinear-replay", "selftest"):
+            with self.subTest(phase=phase):
+                out = self.root / f"matrix-{phase}"
+                result_dir = out / "results/4.15.3"
+                result_dir.mkdir(parents=True)
+                stdout = result_dir / f"{phase}.stdout"
+                contents = "CSDP not found: stale report\nSELFTEST FAILED\n"
+                stdout.write_text(contents)
+                (result_dir / f"{phase}.stderr").write_text("")
+                stdout.chmod(0o444)
+                result = self.run_local_version_verifier("--out-dir", str(out))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads((result_dir / "result.json").read_text())
+                self.assertEqual(report["status"], "error")
+                self.assertEqual(report["failed_phase"], f"{phase}-setup")
+                self.assertNotIn("stale report", report["detail"])
+                self.assertEqual(stdout.read_text(), contents)
+
+    def test_version_verifier_nonlinear_failure_classification(self) -> None:
+        for message, status in (("CSDP not found", "blocked"), ("replay failed", "fail")):
+            with self.subTest(status=status):
+                self.env["FIXTURE_REPLAY_ERROR"] = message
+                self.executable(
+                    "hol",
+                    'printf "%s\\n" "$FIXTURE_REPLAY_ERROR"; exit 1',
+                )
+                result = self.run_local_version_verifier()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads((self.root / "matrix/results/4.15.3/result.json").read_text())
+                self.assertEqual(report["status"], status)
+                self.assertIn(message, report["detail"])
 
     def test_version_verifier_rejects_mismatched_local_version(self) -> None:
         self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
