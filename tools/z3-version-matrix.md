@@ -24,7 +24,8 @@ the full sharded `src/HolSmt/tests/selftest.sml` suite through
 ```
 
 Use `--z3 VERSION:PATH` for a locally installed Z3, for example when GitHub
-does not provide a Linux binary for the host architecture:
+does not provide a Linux binary for the host architecture. The executable must
+report the requested release when invoked with `-version`:
 
 ```sh
 tools/verify_z3_versions.sh \

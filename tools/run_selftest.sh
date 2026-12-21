@@ -20,6 +20,7 @@
 #   tools/run_selftest.sh [--shards N] [--jobs J] [--maxheap MB]
 #                         [--timeout SECONDS] [--out DIR]
 #                         [--rss-limit-mb MB] [--keep-going] [--no-build]
+#                         [--full-failure-output]
 #
 # Defaults (all overridable by the matching env var):
 #   --shards   8          (SHARDS)        suite granularity
@@ -36,6 +37,8 @@
 #                                         stopping each shard at its first
 #   --no-build            (RUN_SELFTEST_BUILD=0)  skip the build/up-to-date
 #                                         check and run what is already built
+#   --full-failure-output (HOL4_SELFTEST_FULL_FAILURE_OUTPUT=1) include all
+#                                         shard stdout on failure
 #
 # Solver executables: HOL4_Z3_EXECUTABLE / HOL4_CVC_EXECUTABLE are used if
 # set (empty disables the solver); otherwise Z3 / CVC5 are used if configured.
@@ -66,6 +69,7 @@ rss_limit_mb=${RSS_LIMIT_MB:-9500}
 out_dir=${OUT_DIR:-"$script_dir/selftest-shards"}
 keep_going=${HOL4_SELFTEST_KEEP_GOING:-0}
 do_build=${RUN_SELFTEST_BUILD:-1}
+full_failure_output=${HOL4_SELFTEST_FULL_FAILURE_OUTPUT:-0}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -77,7 +81,8 @@ while [ $# -gt 0 ]; do
     --out)        out_dir=$2; shift 2 ;;
     --keep-going) keep_going=1; shift ;;
     --no-build)   do_build=0; shift ;;
-    -h|--help)    sed -n '3,44p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'; exit 0 ;;
+    --full-failure-output) full_failure_output=1; shift ;;
+    -h|--help)    sed -n '3,47p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'; exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -293,6 +298,12 @@ done
 if [ "$fail" = 0 ]; then
   printf 'ALL SHARDS PASSED (%d shards)\n' "$shards"
   exit 0
+fi
+if [ "$full_failure_output" = 1 ]; then
+  for ((k = 0; k < shards; k++)); do
+    cat "$out_dir/shard-$k.stdout" 2>/dev/null || true
+  done
+  printf '\n'
 fi
 printf 'SELFTEST FAILED\n'
 exit 1

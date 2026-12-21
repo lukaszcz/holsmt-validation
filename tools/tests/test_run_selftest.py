@@ -421,7 +421,8 @@ class SelftestRunnerTests(unittest.TestCase):
             os.close(fd)
 
     def run_local_version_verifier(
-        self, *args: str, z3_path: str | None = None
+        self, *args: str, z3_path: str | None = None,
+        verifier: Path = RUNNER.parent / "verify_z3_versions.sh",
     ) -> subprocess.CompletedProcess[str]:
         self.executable("z3-verifier", 'printf "Z3 version 4.15.3\\n"')
         if z3_path is None:
@@ -429,7 +430,7 @@ class SelftestRunnerTests(unittest.TestCase):
         self.executable("python3", ":")
         self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
         return subprocess.run(
-            [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
+            [str(verifier), "--versions", "4.15.3",
              "--z3", f"4.15.3:{z3_path}",
              "--shards", "1", "--jobs", "1", "--out-dir", str(self.root / "matrix"),
              *args], cwd=self.root, env=self.env, text=True, capture_output=True,
@@ -490,6 +491,80 @@ class SelftestRunnerTests(unittest.TestCase):
                 report = json.loads((self.root / "matrix/results/4.15.3/result.json").read_text())
                 self.assertEqual(report["status"], "error")
                 self.assertEqual(report["failed_phase"], "setup")
+
+    def test_version_verifier_uses_own_shard_diagnostics(self) -> None:
+        tools = self.root / "validation/tools"
+        tools.mkdir(parents=True)
+        verifier = tools / "verify_z3_versions.sh"
+        shutil.copy2(RUNNER.parent / verifier.name, verifier)
+        shutil.copy2(RUNNER.parent / "solver_env.sh", tools)
+        wrapper = tools / RUNNER.name
+        wrapper.write_text(
+            '#!/bin/bash\n'
+            'rc=0\n"$FIXTURE_RUNNER" "$@" || rc=$?\n'
+            'FIXTURE_SHARD_ERROR="failed on term: foreign report" '
+            '"$FIXTURE_RUNNER" "$@" >/dev/null || true\nexit "$rc"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env["FIXTURE_RUNNER"] = str(RUNNER)
+        self.env["FIXTURE_SHARD_ERROR"] = "CSDP not found: own report"
+        self.executable(
+            "hol",
+            'if [ "$#" -eq 0 ]; then exit 0; fi\n'
+            'printf "%s\\n" "$FIXTURE_SHARD_ERROR"\n'
+            'i=0; while [ "$i" -lt 20 ]; do echo filler; i=$((i+1)); done\nexit 1',
+        )
+        result = self.run_local_version_verifier(verifier=verifier)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        result_dir = self.root / "matrix/results/4.15.3"
+        self.assertIn("foreign report", (result_dir / "shards/shard-0.stdout").read_text())
+        report = json.loads((result_dir / "result.json").read_text())
+        self.assertEqual(report["status"], "blocked")
+        log = (result_dir / "selftest.stdout").read_text()
+        self.assertIn("CSDP not found: own report", log)
+        self.assertNotIn("foreign report", log)
+
+    @unittest.skipIf(os.geteuid() == 0, "requires non-root file permissions")
+    def test_version_verifier_unwritable_stdout_is_setup_error(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        result_dir = self.root / "matrix/results/4.15.3"
+        result_dir.mkdir(parents=True)
+        stdout = result_dir / "selftest.stdout"
+        contents = "CSDP not found: stale report\nSELFTEST FAILED\n"
+        stdout.write_text(contents)
+        (result_dir / "selftest.stderr").write_text("")
+        stdout.chmod(0o444)
+        result = self.run_local_version_verifier()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        report = json.loads((result_dir / "result.json").read_text())
+        self.assertEqual(report["status"], "error")
+        self.assertNotIn("stale report", report["detail"])
+        self.assertEqual(stdout.read_text(), contents)
+
+    def test_version_verifier_rejects_mismatched_local_version(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        self.executable("z3-wrong-version", 'printf "Z3 version 4.14.1\\n"')
+        result = self.run_local_version_verifier(
+            z3_path=str(self.root / "bin/z3-wrong-version")
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        result_dir = self.root / "matrix/results/4.15.3"
+        report = json.loads((result_dir / "result.json").read_text())
+        self.assertEqual(report["status"], "error")
+        self.assertEqual(report["failed_phase"], "setup")
+        self.assertIn("4.14.1", report["z3_version_output"])
+        self.assertFalse((result_dir / "minimal-proof.stdout").exists())
+
+    def test_version_verifier_parses_multiline_versions(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        self.executable("z3-4.14.1", 'printf "Z3 version 4.14.1\\n"')
+        result = self.run_local_version_verifier(
+            "--versions", "4.15.3,\n4.14.1",
+            "--z3", f"4.14.1:{self.root / 'bin/z3-4.14.1'}",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads((self.root / "matrix/report.json").read_text())
+        self.assertEqual([row["version"] for row in report["versions"]], ["4.15.3", "4.14.1"])
 
     def test_version_verifier_rejects_duplicate_versions(self) -> None:
         marker = self.root / "first-shard-failed"

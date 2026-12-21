@@ -64,7 +64,7 @@ json_string() {
 }
 
 split_versions() {
-  tr ',:' '  ' <<<"$1"
+  tr ',:\n' '   ' <<<"$1"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -259,7 +259,8 @@ write_result() {
 }
 
 run_version() {
-  local version=$1 result_dir result_json z3_path z3_output phase detail selftest_rc=0
+  local version=$1 result_dir result_json z3_path z3_output phase detail
+  local selftest_rc=0 z3_probe_rc=0
   local -a z3_opts
   result_dir="$results_dir/$version"
   result_json="$result_dir/result.json"
@@ -275,8 +276,13 @@ run_version() {
     return 0
   fi
 
-  z3_output=$("$z3_path" -version 2>&1 || true)
+  z3_output=$("$z3_path" -version 2>&1) || z3_probe_rc=$?
   printf '%s\n' "$z3_output" > "$result_dir/z3-version.txt"
+  if [ "$z3_probe_rc" -ne 0 ] || [ "$(z3_version_number "$z3_output")" != "$version" ]; then
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "setup" "Z3 version probe did not confirm requested release $version"
+    return 0
+  fi
 
   # Only Z3 4.x is supported; legacy 2.x (PROOF_MODE) has been removed.
   case "$version" in
@@ -407,12 +413,16 @@ EOF
   # a single long-lived run cannot exhaust memory and be OOM-killed (which
   # would masquerade as a skipped verification).  The driver returns nonzero
   # if any shard fails or times out.
-  env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
+  {
+    env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
       SHARD_TIMEOUT="$timeout_seconds" \
-      "$script_dir/run_selftest.sh" --no-build \
-        --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" \
-      > "$result_dir/selftest.stdout" \
-      2> "$result_dir/selftest.stderr" || selftest_rc=$?
+      "$script_dir/run_selftest.sh" --no-build --full-failure-output \
+        --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" || selftest_rc=$?
+  } > "$result_dir/selftest.stdout" 2> "$result_dir/selftest.stderr" || {
+    write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+      "selftest-setup" "cannot open selftest output logs"
+    return 0
+  }
   if [ "$selftest_rc" -ne 0 ]; then
     if [ "$selftest_rc" -ne 1 ] || ! grep -Fxq "SELFTEST FAILED" "$result_dir/selftest.stdout"; then
       detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
@@ -421,10 +431,6 @@ EOF
       return 0
     fi
     phase="selftest"
-    # Fold the per-shard output into the aggregate log so CSDP detection and
-    # the failure detail see the actual selftest output, not just the summary.
-    cat "$result_dir"/shards/shard-*.stdout >> "$result_dir/selftest.stdout" \
-      2>/dev/null || true
     detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
     if grep -q "CSDP not found" "$result_dir/selftest.stdout" "$result_dir/selftest.stderr"; then
       write_result "$result_json" "$version" "blocked" "$z3_path" "$z3_output" \
