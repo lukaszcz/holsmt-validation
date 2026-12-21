@@ -52,6 +52,8 @@ its Z3 selection is empty, including for the sharded selftest phase.
 The sharded runner uses `flock` on `.holsmt-selftest.lock` in its output
 directory, which remains after the run. Use a different output directory for
 each concurrent run.
+The Z3 version verifier similarly reserves its report directory using the
+retained `.holsmt-z3-matrix.lock` file.
 
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.

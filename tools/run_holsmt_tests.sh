@@ -107,7 +107,7 @@ discover_z3_versions() {
   for search_dir in "${search_dirs[@]}"; do
     while IFS= read -r candidate; do
       candidates+=("$candidate")
-    done < <(find -L "$search_dir" -maxdepth 1 -type f -executable \
+    done < <(find -H "$search_dir" -maxdepth 1 -xtype f -executable \
       -name 'z3-[0-9]*' | sort)
   done
 

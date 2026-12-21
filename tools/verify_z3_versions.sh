@@ -113,6 +113,7 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+[ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
 
 caller_dir=$PWD
 anchor_solver_path
@@ -132,12 +133,16 @@ need_cmd tar
 need_cmd unzip
 need_cmd timeout
 need_cmd python3
+need_cmd flock
 
 [ -x bin/Holmake ] || die "bin/Holmake is missing or not executable; build HOL first"
 [ -x bin/hol ] || die "bin/hol is missing or not executable; build HOL first"
 
 download_dir=${download_dir:-"$out_dir/downloads"}
 results_dir="$out_dir/results"
+mkdir -p -- "$out_dir"
+exec {matrix_lock}>> "$out_dir/.holsmt-z3-matrix.lock"
+flock -n "$matrix_lock" || die "cannot acquire exclusive matrix output directory lock: $out_dir"
 mkdir -p "$download_dir" "$results_dir"
 
 local_z3_for_version() {
@@ -180,9 +185,9 @@ candidate_assets() {
   esac
 }
 
-find_extracted_z3() {
+find_z3_candidates() {
   local dir=$1
-  find "$dir" -path '*/bin/z3' -type f -perm -u+x | sort | head -n 1
+  find -H "$dir" -path '*/bin/z3' -xtype f -executable -print0 2>/dev/null | sort -z
 }
 
 is_usable_z3() {
@@ -198,12 +203,8 @@ download_z3() {
       printf '%s\n' "$z3_path"
       return 0
     fi
-  done < <(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x -print0 2>/dev/null | sort -z)
-
-  z3_path=$(find_extracted_z3 "$version_dir" 2>/dev/null || true)
-  if [ -n "$z3_path" ]; then
     printf 'Ignoring unusable cached Z3 binary: %s\n' "$z3_path" >&2
-  fi
+  done < <(find_z3_candidates "$version_dir")
 
   mkdir -p "$version_dir"
   while IFS= read -r asset; do
@@ -219,7 +220,7 @@ download_z3() {
           return 0
         fi
         printf 'Ignoring unusable downloaded Z3 binary: %s\n' "$z3_path" >&2
-      done < <(find "$version_dir" -path '*/bin/z3' -type f -perm -u+x -print0 2>/dev/null | sort -z)
+      done < <(find_z3_candidates "$version_dir")
     fi
   done < <(candidate_assets "$version" || true)
 
@@ -424,9 +425,11 @@ printf 'Building HolSmt verification targets...\n'
 bin/Holmake --no-project -C src/HolSmt >/dev/null
 bin/Holmake --no-project -C src/HolSmt/tests selftest.exe >/dev/null
 
+result_files=()
 for version in "${versions[@]}"; do
   printf '\n==> Verifying Z3 %s\n' "$version"
   run_version "$version"
+  result_files+=("$results_dir/$version/result.json")
   jq -r '"Z3 \(.version): \(.status)" + (if .failed_phase then " (" + .failed_phase + ")" else "" end)' \
     "$results_dir/$version/result.json"
 done
@@ -437,7 +440,7 @@ jq -s \
   --arg host "$(uname -s)-$(uname -m)" \
   '{schema: $schema, generated_at_utc: $generated_at, host: $host,
     versions: .}' \
-  "$results_dir"/*/result.json > "$out_dir/report.json"
+  "${result_files[@]}" > "$out_dir/report.json"
 
 printf '\nWrote %s\n' "$out_dir/report.json"
 

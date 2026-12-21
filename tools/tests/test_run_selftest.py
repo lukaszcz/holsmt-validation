@@ -273,6 +273,7 @@ class SelftestRunnerTests(unittest.TestCase):
         self.executable("cvc5-probe", 'printf "cvc5 version 1.3.4\\n"')
         self.executable("versioned-z3", 'printf "Z3 version 4.11.2\\n"')
         (self.root / "bin/z3-4.15.3").symlink_to("z3-probe")
+        (self.root / "bin/loop").symlink_to(".", target_is_directory=True)
         self.executable(
             "hol",
             '$HOL4_Z3_EXECUTABLE -version\n'
@@ -289,6 +290,7 @@ class SelftestRunnerTests(unittest.TestCase):
             "EXPECTED_GATE_OUT": str(caller / "gate reports"),
             "HOL4_CVC5_EXECUTABLE": "./solver bin/cvc5-probe",
             "HOLSMT_Z3_4_11_2": "./solver bin/versioned-z3",
+            "LC_ALL": "C",
         })
         self.env.pop("HOME", None)
         for preset in ("z3-probe", "./solver bin/z3-probe", "", None):
@@ -296,6 +298,8 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.env["Z3"] = "./solver bin/z3-probe"
                 if preset is None:
                     self.env.pop("HOL4_Z3_EXECUTABLE", None)
+                    self.env["HOL4_CVC5_EXECUTABLE"] = "cvc5-probe"
+                    self.env["HOLSMT_Z3_4_11_2"] = "versioned-z3"
                 else:
                     self.env["HOL4_Z3_EXECUTABLE"] = preset
                 result = subprocess.run(
@@ -305,6 +309,7 @@ class SelftestRunnerTests(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("File system loop", result.stderr)
                 self.assertIn("ALL SHARDS PASSED (2 shards)", result.stdout)
                 for shard in range(2):
                     output = (caller / "out" / f"shard-{shard}.stdout").read_text()
@@ -322,9 +327,16 @@ class SelftestRunnerTests(unittest.TestCase):
         stale_smoke = logical / "nonlinear-replay.sml"
         stale_smoke.write_text("stale smoke script\n")
         cached = caller / "cache dir/z3-4.15.3/release/bin/z3"
-        cached.parent.mkdir(parents=True)
-        cached.write_text('#!/bin/sh\nprintf "Z3 version 4.15.3\\n"\n')
-        cached.chmod(0o755)
+        installed = self.root / "installed release"
+        (installed / "release/bin").mkdir(parents=True)
+        cache_version = caller / "cache dir/z3-4.15.3"
+        cache_version.parent.mkdir()
+        cache_version.symlink_to(installed, target_is_directory=True)
+        self.executable("z3-release", 'printf "Z3 version 4.15.3\\n"')
+        cached.symlink_to(self.root / "bin/z3-release")
+        stale_result = physical / "matrix reports/results/4.12.4/result.json"
+        stale_result.parent.mkdir(parents=True)
+        stale_result.write_text('{"version":"4.12.4","status":"fail"}\n')
         self.executable("curl", "exit 1")
         self.executable("python3", ":")
         self.executable(
@@ -341,9 +353,34 @@ class SelftestRunnerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads((physical / "matrix reports/report.json").read_text())
+        self.assertEqual(len(report["versions"]), 1)
         self.assertEqual(report["versions"][0]["z3_path"], str(cached))
         self.assertEqual(report["versions"][0]["status"], "pass")
         self.assertEqual(stale_smoke.read_text(), "stale smoke script\n")
+
+    def test_version_verifier_rejects_locked_output(self) -> None:
+        out = self.root / "matrix reports"
+        out.mkdir()
+        report = out / "report.json"
+        report.write_text("active run\n")
+        self.executable("z3-lock-fixture", 'printf "Z3 version 4.15.3\\n"')
+        self.executable("python3", ":")
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
+        fd = os.open(out / ".holsmt-z3-matrix.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = subprocess.run(
+                [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
+                 "--z3", f"4.15.3:{self.root / 'bin/z3-lock-fixture'}",
+                 "--shards", "1", "--jobs", "1", "--out-dir", str(out)],
+                cwd=self.root, env=self.env, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(report.read_text(), "active run\n")
+            self.assertFalse((out / "results").exists())
+        finally:
+            os.close(fd)
 
     def test_help_with_cdpath_set(self) -> None:
         self.env["CDPATH"] = "."
