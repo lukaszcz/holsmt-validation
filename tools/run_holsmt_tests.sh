@@ -3,7 +3,8 @@
 set -euo pipefail
 unset CDPATH
 
-script_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+script_path=$(realpath -e -- "${BASH_SOURCE[0]}")
+script_dir=$(dirname -- "$script_path")
 source "$script_dir/solver_env.sh"
 validation_root=$(cd -P -- "$script_dir/.." && pwd -P)
 repo_root=$(cd -P -- "${HOLSMT_ROOT:-$script_dir/../../..}" && pwd -P)

@@ -46,7 +46,8 @@
 set -u
 unset CDPATH
 
-script_dir=$(cd -P -- "$(dirname -- "$0")" && pwd -P) || exit 2
+script_path=$(realpath -e -- "$0") || exit 2
+script_dir=$(dirname -- "$script_path")
 source "$script_dir/solver_env.sh" || exit 2
 if [ -n "${HOLSMT_ROOT:-}" ]; then
   repo_root=$(cd -P -- "$HOLSMT_ROOT" && pwd -P) || exit 2

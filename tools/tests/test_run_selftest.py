@@ -29,6 +29,8 @@ class SelftestRunnerTests(unittest.TestCase):
             "HOLSMT_ROOT": str(self.root),
             "HOL4_Z3_EXECUTABLE": "",
             "HOL4_CVC_EXECUTABLE": "",
+            "HOL4_CSDP_EXECUTABLE": "",
+            "HOL4_YICES_EXECUTABLE": "",
             "RUN_SELFTEST_BUILD": "1",
         }
 
@@ -355,14 +357,16 @@ class SelftestRunnerTests(unittest.TestCase):
         (logical / "solver_env.sh").write_text("exit 77\n")
         shutil.copy2(RUNNER.parent / "solver_env.sh", tools)
         for name in ("run_selftest.sh", "run_holsmt_tests.sh", "verify_z3_versions.sh"):
-            with self.subTest(script=name):
-                shutil.copy2(RUNNER.parent / name, tools)
-                result = subprocess.run(
-                    [str(self.root / "link/../validation/tools" / name), "--help"],
-                    cwd=self.root, env=self.env, text=True, capture_output=True,
-                    check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            shutil.copy2(RUNNER.parent / name, tools)
+            script_link = self.root / name
+            script_link.symlink_to(tools / name)
+            for script in (self.root / "link/../validation/tools" / name, script_link):
+                with self.subTest(script=script):
+                    result = subprocess.run(
+                        [str(script), "--help"], cwd=self.root, env=self.env,
+                        text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_output_uses_physical_parent(self) -> None:
         alias = self.root / "alias" / "HolSmt"
