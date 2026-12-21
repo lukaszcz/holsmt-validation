@@ -28,7 +28,7 @@ class Z3VersionContractTests(unittest.TestCase):
         runner_prose_versions = set(shlex.split(prose_match.group(1)))
 
         predicate_match = re.search(
-            r'case "\$major\.\$minor\.\$patch" in\s*\n\s*([^\n)]+)\)',
+            r'case "\$version" in\s*\n\s*([^\n)]+)\)',
             runner,
         )
         self.assertIsNotNone(predicate_match)
