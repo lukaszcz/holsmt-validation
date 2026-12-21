@@ -45,6 +45,10 @@ It builds the heap and test target incrementally, unless `--no-build` is given.
 Solver paths are resolved relative to the caller. If a solver filename needs a
 temporary launcher, the runner uses `TMPDIR` (default `/tmp`), which must permit
 execution.
+The standalone runner honors explicitly empty Z3 and cvc5 primary settings
+to disable their solver columns. The full gate,
+`tools/run_holsmt_tests.sh`, requires Z3 and defaults to `z3` on `PATH` when
+its Z3 selection is empty, including for the sharded selftest phase.
 
 Pinned external benchmarks use checked-in snapshots verified against the
 manifest's SHA-256; network access is only needed for a missing snapshot.

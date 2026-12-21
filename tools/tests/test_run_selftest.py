@@ -187,6 +187,24 @@ class SelftestRunnerTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                     self.assertFalse((self.root / "actually-ran").exists())
 
+    def test_discovery_uses_path_without_home(self) -> None:
+        self.env.pop("HOME", None)
+        self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
+        for setting in ("HOL4_Z3_EXECUTABLE", "HOL4_CVC_EXECUTABLE", "Z3", "CVC5"):
+            self.env.pop(setting, None)
+        self.executable("z3-4.15-fixture", 'printf "discovered z3\\n"')
+        self.executable("cvc5-fixture", 'printf "discovered cvc5\\n"')
+        self.executable(
+            "hol",
+            '$HOL4_Z3_EXECUTABLE\n$HOL4_CVC_EXECUTABLE\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        result = self.run_selftest("--no-build")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        output = (self.root / "out/shard-0.stdout").read_text()
+        self.assertIn("discovered z3", output)
+        self.assertIn("discovered cvc5", output)
+
     def test_shard_count_is_decimal(self) -> None:
         self.executable(
             "hol", 'printf "Testing HolSmtLib\\n%s\\nall tests successful\\n" '
@@ -238,10 +256,10 @@ class SelftestRunnerTests(unittest.TestCase):
         self.env.update({
             "HOLSMT_ROOT": "..",
             "PATH": "solver bin:" + self.env["PATH"],
-            "HOME": str(self.root),
             "SHARDS": "2", "JOBS": "1", "OUT_DIR": "out",
             "EXPECTED_GATE_OUT": str(caller / "gate reports"),
         })
+        self.env.pop("HOME", None)
         for preset in ("z3-probe", "./solver bin/z3-probe", "", None):
             with self.subTest(preset=preset):
                 self.env["Z3"] = "./solver bin/z3-probe"
@@ -265,24 +283,36 @@ class SelftestRunnerTests(unittest.TestCase):
     def test_version_verifier_uses_cached_z3_in_space_directory(self) -> None:
         caller = self.root / "caller"
         caller.mkdir()
+        physical = caller / "physical"
+        (physical / "target").mkdir(parents=True)
+        (caller / "link").symlink_to(physical / "target", target_is_directory=True)
+        logical = caller / "matrix reports/results/4.15.3"
+        logical.mkdir(parents=True)
+        stale_smoke = logical / "nonlinear-replay.sml"
+        stale_smoke.write_text("stale smoke script\n")
         cached = caller / "cache dir/z3-4.15.3/release/bin/z3"
         cached.parent.mkdir(parents=True)
         cached.write_text('#!/bin/sh\nprintf "Z3 version 4.15.3\\n"\n')
         cached.chmod(0o755)
         self.executable("curl", "exit 1")
         self.executable("python3", ":")
-        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        self.executable(
+            "hol",
+            'if [ "$#" -eq 0 ]; then grep -q "val th = prove("; else\n'
+            '  printf "Testing HolSmtLib\\nall tests successful\\n"\nfi',
+        )
         self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
         result = subprocess.run(
             [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
              "--shards", "1", "--jobs", "1", "--download-dir", "cache dir",
-             "--out-dir", "matrix reports"],
+             "--out-dir", "link/../matrix reports"],
             cwd=caller, env=self.env, text=True, capture_output=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        report = json.loads((caller / "matrix reports/report.json").read_text())
+        report = json.loads((physical / "matrix reports/report.json").read_text())
         self.assertEqual(report["versions"][0]["z3_path"], str(cached))
         self.assertEqual(report["versions"][0]["status"], "pass")
+        self.assertEqual(stale_smoke.read_text(), "stale smoke script\n")
 
     def test_help_with_cdpath_set(self) -> None:
         self.env["CDPATH"] = "."

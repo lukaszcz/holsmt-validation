@@ -372,7 +372,6 @@ val _ = OS.Process.exit
    else
      OS.Process.failure);
 EOF
-  replay_smoke_script=$(cd "$(dirname "$replay_smoke_script")" && pwd)/$(basename "$replay_smoke_script")
   local HOL4_Z3_EXECUTABLE="$z3_path"
   prepare_solver_executable HOL4_Z3_EXECUTABLE || die "cannot prepare Z3 executable: $z3_path"
   if ! (cd src/HolSmt && timeout "$timeout_seconds" env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" \

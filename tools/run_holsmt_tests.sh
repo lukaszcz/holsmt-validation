@@ -29,8 +29,10 @@ Options:
   --include-docker   Also run the Docker selftest matrix from src/HolSmt/README
   -h, --help         Show this help
 
-If HOL4_Z3_EXECUTABLE is unset or names a command without a slash, the script
-resolves z3 from PATH and exports HOL4_Z3_EXECUTABLE before running any tests.
+The full gate requires Z3 for its proof and conformance phases. It uses
+HOL4_Z3_EXECUTABLE, or Z3 if the primary setting is unset. An empty or absent
+selection defaults to z3 on PATH, including for the sharded selftest step.
+Use tools/run_selftest.sh directly to run with Z3 disabled.
 EOF
 }
 
@@ -93,7 +95,9 @@ discover_z3_versions() {
   detected_z3_matrix_versions=()
   z3_matrix_args=()
 
-  add_z3_search_dir "$HOME/.local/bin"
+  if [ -n "${HOME:-}" ]; then
+    add_z3_search_dir "$HOME/.local/bin"
+  fi
   IFS=: read -r -a path_dirs <<< "${PATH:-}"
   for path_dir in "${path_dirs[@]}"; do
     add_z3_search_dir "$path_dir"

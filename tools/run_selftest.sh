@@ -38,8 +38,9 @@
 #                                         check and run what is already built
 #
 # Solver executables: HOL4_Z3_EXECUTABLE / HOL4_CVC_EXECUTABLE are used if
-# set; otherwise Z3 / CVC5 are used if configured. With neither setting, z3
-# (preferring z3-4.15.x) and cvc5 are resolved from ~/.local/bin and PATH.
+# set (empty disables the solver); otherwise Z3 / CVC5 are used if configured.
+# With neither setting, z3 (preferring z3-4.15.x) and cvc5 are discovered
+# from ~/.local/bin and PATH.
 # Unconfigured unavailable solvers are skipped. An invalid selection is an error.
 #
 set -u
@@ -75,7 +76,7 @@ while [ $# -gt 0 ]; do
     --out)        out_dir=$2; shift 2 ;;
     --keep-going) keep_going=1; shift ;;
     --no-build)   do_build=0; shift ;;
-    -h|--help)    sed -n '3,40p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'; exit 0 ;;
+    -h|--help)    sed -n '3,44p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'; exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -119,7 +120,10 @@ resolve_solver() {
     printf 'Configured solver is not executable: %s\n' "$preset" >&2
     return 2
   fi
-  local -a dirs=("$HOME/.local/bin" "${path_dirs[@]}")
+  local -a dirs=("${path_dirs[@]}")
+  if [ -n "${HOME:-}" ]; then
+    dirs=("$HOME/.local/bin" "${dirs[@]}")
+  fi
   local d pat cand
   for pat in "$@"; do
     for d in "${dirs[@]}"; do
