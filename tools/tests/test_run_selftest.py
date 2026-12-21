@@ -468,14 +468,12 @@ class SelftestRunnerTests(unittest.TestCase):
         fd = os.open(shards / ".holsmt-selftest.lock", os.O_WRONLY | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            for count in ("0", "1"):
-                with self.subTest(shards=count):
-                    result = self.run_local_version_verifier("--shards", count)
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    report = json.loads((result_dir / "result.json").read_text())
-                    self.assertEqual(report["status"], "error")
-                    self.assertNotIn("foreign report", report["detail"])
-                    self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
+            result = self.run_local_version_verifier()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            report = json.loads((result_dir / "result.json").read_text())
+            self.assertEqual(report["status"], "error")
+            self.assertNotIn("foreign report", report["detail"])
+            self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
         finally:
             os.close(fd)
         for maxheap in ("0", "4G"):
@@ -515,13 +513,14 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertEqual(report["status"], "error")
                 self.assertEqual(report["failed_phase"], "setup")
 
-    def test_version_verifier_rejects_malformed_or_duplicate_mapping(self) -> None:
+    def test_version_verifier_rejects_invalid_version_mapping(self) -> None:
         self.executable("Holmake", 'touch "$HOLSMT_ROOT/actually-built"')
         self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
         for mapping, message in (
             ("4.15.3", "invalid --z3 mapping"),
             ("4.15.3/:bin/z3-verifier", "invalid --z3 mapping"),
             ("4.15.3:bin/z3-other", "duplicate --z3 mapping"),
+            ("4.14.1:bin/z3-other", "--z3 mapping is not requested"),
         ):
             with self.subTest(mapping=mapping):
                 result = self.run_local_version_verifier("--z3", mapping)
@@ -616,14 +615,16 @@ class SelftestRunnerTests(unittest.TestCase):
                 self.assertNotIn("stale report", report["detail"])
                 self.assertEqual(stdout.read_text(), contents)
 
-    def test_version_verifier_rejects_invalid_timeout_before_build(self) -> None:
+    def test_version_verifier_rejects_invalid_resource_bounds_before_build(self) -> None:
         self.executable("Holmake", 'touch "$HOLSMT_ROOT/actually-built"')
         self.executable("hol", 'touch "$HOLSMT_ROOT/actually-ran"')
-        for value in ("30sec", "0"):
-            with self.subTest(timeout=value):
-                result = self.run_local_version_verifier("--timeout", value)
+        for flag, value in (("--timeout", "30sec"), ("--timeout", "0"),
+                            ("--shards", "0"), ("--shards", "invalid"),
+                            ("--jobs", "0"), ("--jobs", "invalid")):
+            with self.subTest(flag=flag, value=value):
+                result = self.run_local_version_verifier(flag, value)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("timeout must be a positive decimal integer", result.stderr)
+                self.assertIn(f"{flag[2:]} must be a positive decimal integer", result.stderr)
                 self.assertFalse((self.root / "actually-built").exists())
                 self.assertFalse((self.root / "actually-ran").exists())
                 self.assertFalse((self.root / "matrix/report.json").exists())
@@ -664,6 +665,7 @@ class SelftestRunnerTests(unittest.TestCase):
         result = self.run_local_version_verifier(
             "--versions", "4.15.3,\n4.14.1",
             "--z3", f"4.14.1:{self.root / 'bin/z3-4.14.1'}",
+            "--shards", "01", "--jobs", "auto",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads((self.root / "matrix/report.json").read_text())

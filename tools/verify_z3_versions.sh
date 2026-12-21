@@ -35,13 +35,13 @@ Options:
                         Only Z3 4.x is supported; legacy 2.x is not.
   --z3 VERSION:PATH     Use an existing local Z3 executable for VERSION.
                         Repeatable; useful when GitHub has no binary for the
-                        local architecture.
+                        local architecture. VERSION must be requested.
   --out-dir DIR         Output directory
                         (default: validation checkout/.holsmt-z3-version-matrix)
   --download-dir DIR    Download/cache directory (default: OUT_DIR/downloads)
   --timeout SECONDS     Per-shard timeout, positive integer seconds (default: 1800)
   --shards N            Selftest shards per version (default: 8; env SHARDS)
-  --jobs J              Concurrent shards (default: 4; env JOBS)
+  --jobs J              Concurrent shards, or auto (default: 4; env JOBS)
   -h, --help            Show this help
 
 The report is written to OUT_DIR/report.json. Per-version stdout/stderr,
@@ -114,6 +114,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 timeout_seconds=$(positive_decimal timeout "$timeout_seconds") || exit 1
+shards=$(positive_decimal shards "$shards") || exit 1
+if [ "$jobs" != auto ]; then
+  jobs=$(positive_decimal jobs "$jobs") || exit 1
+fi
 [ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
 declare -A seen_versions=()
 for version in "${versions[@]}"; do
@@ -127,6 +131,7 @@ for mapping in "${z3_mappings[@]}"; do
   [[ "$mapping" == *:* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     die "invalid --z3 mapping: $mapping (expected VERSION:PATH)"
   [ "${local_z3s[$version]+x}" != x ] || die "duplicate --z3 mapping for $version"
+  [ "${seen_versions[$version]+x}" = x ] || die "--z3 mapping is not requested: $version"
   local_z3s[$version]=${mapping#*:}
 done
 
