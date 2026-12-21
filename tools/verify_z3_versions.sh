@@ -114,6 +114,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "${#versions[@]}" -gt 0 ] || die "at least one Z3 version is required"
+declare -A seen_versions=()
+for version in "${versions[@]}"; do
+  [ "${seen_versions[$version]+x}" != x ] || die "duplicate Z3 version: $version"
+  seen_versions[$version]=1
+done
 
 caller_dir=$PWD
 anchor_solver_path
@@ -197,8 +202,11 @@ is_usable_z3() {
 }
 
 download_z3() {
-  local version=$1 version_dir zip asset url z3_path
+  local version=$1 version_dir zip asset url z3_path download_lock
   version_dir="$download_dir/z3-$version"
+  mkdir -p -- "$version_dir" || return 1
+  exec {download_lock}>> "$version_dir/.holsmt-z3-download.lock" || return 1
+  flock "$download_lock" || return 1
   while IFS= read -r -d '' z3_path; do
     if is_usable_z3 "$z3_path" "$version"; then
       printf '%s\n' "$z3_path"
@@ -207,7 +215,6 @@ download_z3() {
     printf 'Ignoring unusable cached Z3 binary: %s\n' "$z3_path" >&2
   done < <(find_z3_candidates "$version_dir")
 
-  mkdir -p "$version_dir"
   while IFS= read -r asset; do
     [ -n "$asset" ] || continue
     url="https://github.com/Z3Prover/z3/releases/download/z3-${version}/${asset}"
@@ -250,7 +257,7 @@ write_result() {
 }
 
 run_version() {
-  local version=$1 result_dir result_json z3_path z3_output phase detail
+  local version=$1 result_dir result_json z3_path z3_output phase detail selftest_rc=0
   local -a z3_opts
   result_dir="$results_dir/$version"
   result_json="$result_dir/result.json"
@@ -398,12 +405,19 @@ EOF
   # a single long-lived run cannot exhaust memory and be OOM-killed (which
   # would masquerade as a skipped verification).  The driver returns nonzero
   # if any shard fails or times out.
-  if ! env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
+  env HOL4_Z3_EXECUTABLE="$HOL4_Z3_EXECUTABLE" HOL4_CVC_EXECUTABLE= \
       SHARD_TIMEOUT="$timeout_seconds" \
       "$script_dir/run_selftest.sh" --no-build \
         --shards "$shards" --jobs "$jobs" --out "$result_dir/shards" \
       > "$result_dir/selftest.stdout" \
-      2> "$result_dir/selftest.stderr"; then
+      2> "$result_dir/selftest.stderr" || selftest_rc=$?
+  if [ "$selftest_rc" -ne 0 ]; then
+    if [ "$selftest_rc" -ne 1 ]; then
+      detail=$(tail -n 80 "$result_dir/selftest.stderr" "$result_dir/selftest.stdout" 2>/dev/null)
+      write_result "$result_json" "$version" "error" "$z3_path" "$z3_output" \
+        "selftest-setup" "run_selftest.sh exited $selftest_rc: $detail"
+      return 0
+    fi
     phase="selftest"
     # Fold the per-shard output into the aggregate log so CSDP detection and
     # the failure detail see the actual selftest output, not just the summary.

@@ -356,8 +356,15 @@ class SelftestRunnerTests(unittest.TestCase):
                     cached.unlink()
                     self.env["FIXTURE_RELEASE"] = str(self.root / "bin/z3-release")
                     self.env["FIXTURE_CACHE"] = str(cached)
-                    self.executable("curl", ":")
-                    self.executable("unzip", 'ln -s "$FIXTURE_RELEASE" "$FIXTURE_CACHE"')
+                    self.env["FIXTURE_DOWNLOAD_LOCK"] = str(
+                        cache_version / ".holsmt-z3-download.lock"
+                    )
+                    self.executable("uname", 'printf "x86_64\\n"')
+                    lock_probe = 'if flock -n "$FIXTURE_DOWNLOAD_LOCK" -c true; then exit 1; fi'
+                    self.executable("curl", lock_probe)
+                    self.executable(
+                        "unzip", lock_probe + '\nln -s "$FIXTURE_RELEASE" "$FIXTURE_CACHE"'
+                    )
                 result = subprocess.run(
                     [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
                      "--shards", "1", "--jobs", "1", "--download-dir", "cache dir",
@@ -394,6 +401,67 @@ class SelftestRunnerTests(unittest.TestCase):
             self.assertFalse((out / "results").exists())
         finally:
             os.close(fd)
+
+    def run_local_version_verifier(self, *args: str) -> subprocess.CompletedProcess[str]:
+        self.executable("z3-verifier", 'printf "Z3 version 4.15.3\\n"')
+        self.executable("python3", ":")
+        self.env["PATH"] = f"{self.root / 'bin'}:{self.env['PATH']}"
+        return subprocess.run(
+            [str(RUNNER.parent / "verify_z3_versions.sh"), "--versions", "4.15.3",
+             "--z3", f"4.15.3:{self.root / 'bin/z3-verifier'}",
+             "--shards", "1", "--jobs", "1", "--out-dir", str(self.root / "matrix"),
+             *args], cwd=self.root, env=self.env, text=True, capture_output=True,
+            check=False,
+        )
+
+    def test_version_verifier_setup_error_ignores_old_reports(self) -> None:
+        self.executable("hol", 'printf "Testing HolSmtLib\\nall tests successful\\n"')
+        result_dir = self.root / "matrix/results/4.15.3"
+        shards = result_dir / "shards"
+        shards.mkdir(parents=True)
+        stale = shards / "shard-0.stdout"
+        stale.write_text("CSDP not found: foreign report\n")
+        fd = os.open(shards / ".holsmt-selftest.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for count in ("0", "1"):
+                with self.subTest(shards=count):
+                    result = self.run_local_version_verifier("--shards", count)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    report = json.loads((result_dir / "result.json").read_text())
+                    self.assertEqual(report["status"], "error")
+                    self.assertNotIn("foreign report", report["detail"])
+                    self.assertEqual(stale.read_text(), "CSDP not found: foreign report\n")
+        finally:
+            os.close(fd)
+        for message, status in (("CSDP not found", "blocked"), ("failed on term", "fail")):
+            with self.subTest(status=status):
+                self.env["FIXTURE_SHARD_ERROR"] = message
+                self.executable(
+                    "hol",
+                    'if [ "$#" -eq 0 ]; then exit 0; fi\n'
+                    'printf "%s\\n" "$FIXTURE_SHARD_ERROR"; exit 1',
+                )
+                result = self.run_local_version_verifier()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads((result_dir / "result.json").read_text())
+                self.assertEqual(report["status"], status)
+                self.assertIn(message, report["detail"])
+
+    def test_version_verifier_rejects_duplicate_versions(self) -> None:
+        marker = self.root / "first-shard-failed"
+        self.env["FIXTURE_FIRST_SHARD"] = str(marker)
+        self.executable(
+            "hol",
+            'if [ "$#" -eq 0 ]; then exit 0; fi\n'
+            'if [ ! -f "$FIXTURE_FIRST_SHARD" ]; then touch "$FIXTURE_FIRST_SHARD"; exit 1; fi\n'
+            'printf "Testing HolSmtLib\\nall tests successful\\n"',
+        )
+        result = self.run_local_version_verifier("--versions", "4.15.3,4.15.3")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("duplicate Z3 version", result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.root / "matrix/results").exists())
 
     def test_help_with_cdpath_set(self) -> None:
         self.env["CDPATH"] = "."
